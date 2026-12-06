@@ -18,8 +18,7 @@ src=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 case "$("$updater" status)" in
     ready|applying|downloading) echo "Terminá la actualización pendiente primero." >&2; exit 1 ;;
 esac
-if [ -f "$conf" ] && ! cmp -s "$conf" "$src/client/QuantumDesktop.conf" &&
-    ! grep -q 'raw.githubusercontent.com/interactivewindows-sketch/quantumbsd-updates' "$conf"; then
+if [ -f "$conf" ] && ! cmp -s "$conf" "$src/client/QuantumDesktop.conf"; then
     echo "El canal instalado tiene una configuración distinta." >&2
     exit 1
 fi
