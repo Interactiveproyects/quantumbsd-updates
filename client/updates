@@ -12,11 +12,14 @@ DESKTOP = "quantum-game-bar"
 REPOS = Path("/usr/local/etc/pkg/repos")
 
 
-def run(*args):
-    return subprocess.run(
-        [PKG, *args], capture_output=True, text=True, timeout=45,
-        env={"PATH": "/usr/local/sbin:/usr/sbin:/sbin:/usr/bin:/bin", "LC_ALL": "C"},
-    )
+def run(*args, user_catalog=False):
+    env = {"PATH": "/usr/local/sbin:/usr/sbin:/sbin:/usr/bin:/bin", "LC_ALL": "C"}
+    if user_catalog:
+        env["INSTALL_AS_USER"] = "yes"
+    try:
+        return subprocess.run([PKG, *args], capture_output=True, text=True, timeout=25, env=env)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return subprocess.CompletedProcess(args, 2, "", str(error))
 
 
 def desktop_release():
@@ -28,9 +31,9 @@ def desktop_release():
     before = installed.stdout.strip()
     with tempfile.TemporaryDirectory(prefix="quantum-catalog-") as catalog:
         args = ("-o", f"PKG_DBDIR={catalog}", "-R", str(REPOS))
-        if run(*args, "update", "-r", CHANNEL).returncode:
+        if run(*args, "update", "-r", CHANNEL, user_catalog=True).returncode:
             return None
-        versions = run(*args, "rquery", "-r", CHANNEL, "%v", DESKTOP)
+        versions = run(*args, "rquery", "-U", "-r", CHANNEL, "%v", DESKTOP, user_catalog=True)
         available = versions.stdout.splitlines()
         if versions.returncode or len(available) != 1:
             return None
@@ -41,8 +44,8 @@ def desktop_release():
     return None
 
 
-baseline = run("version", "-vRl", "<")
 release = desktop_release()
+baseline = run("version", "-vRl", "<")
 for line in baseline.stdout.splitlines():
     match = re.match(r"(.+)-(\S+)\s+<\s+needs updating \(remote has (\S+)\)", line)
     if match and match[1] != DESKTOP:
