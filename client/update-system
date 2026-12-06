@@ -225,7 +225,14 @@ def apply():
         installed = dict(line.split("\t", 1) for line in pkg("query", "-a", "%n\t%v", capture=True).splitlines())
         if any(installed.get(name) != package["version"] for name, package in receipt["packages"].items()):
             raise RuntimeError("No se instalaron todas las versiones preparadas.")
-        show("3/3", "Guardando los cambios")
+        show("3/3", "Verificando y guardando los cambios")
+        for name in receipt["packages"]:
+            pkg("check", "-s", name)
+            for filename in pkg("query", "%Fp", name, capture=True).splitlines():
+                path = Path(filename)
+                if path.is_file() and not path.is_symlink():
+                    with path.open("rb") as stream:
+                        os.fsync(stream.fileno())
         os.sync()
         store("applied")
     shutil.rmtree(WORK)
