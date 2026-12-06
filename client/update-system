@@ -1,0 +1,262 @@
+#!/usr/local/bin/python3.12
+"""Stage native packages and apply the prepared transaction on the next boot."""
+
+from contextlib import contextmanager
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+ROOT = Path("/var/db/quantum-update")
+WORK = ROOT / "prepared"
+STATE = ROOT / "status.json"
+REPO = "QuantumOffline"
+CHANNEL = "QuantumBSD"
+CHANNEL_CONF = Path("/usr/local/etc/pkg/repos/QuantumBSD.conf")
+DESKTOP = "quantum-game-bar"
+PKG = "/usr/local/sbin/pkg-static"
+ENV = {"PATH": "/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin", "LC_ALL": "C"}
+PROTECTED = (
+    "/boot/", "/etc/rc", "/etc/ttys", "/usr/local/share/quantum/animations/",
+    "/usr/local/etc/sddm", "/usr/local/share/sddm/themes/quantum/",
+    "/usr/local/share/sddm/scripts/Xsetup",
+    "/usr/local/etc/rc.d/quantum_", "/usr/local/bin/quantum-session",
+    "/usr/local/libexec/quantum-bsd/",
+    "/usr/local/etc/xdg/quickshell/quantum/services/Sounds.qml",
+)
+
+
+def pkg(*args, capture=False, offline=False, cache=None):
+    command = [PKG, "-o", "AUTOREMOVE=false", "-o", "HANDLE_RC_SCRIPTS=false"]
+    if cache is not None:
+        command += ["-o", f"PKG_CACHEDIR={cache}"]
+    if offline:
+        command += ["-R", str(WORK / "repos")]
+    return subprocess.run(
+        command + list(args), env=ENV, stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE if capture else None, text=True, check=True,
+    ).stdout
+
+
+def boot_id():
+    return subprocess.check_output(["/sbin/sysctl", "-n", "kern.boottime"], text=True).strip()
+
+
+def status():
+    try:
+        return json.loads(STATE.read_text())["state"]
+    except FileNotFoundError:
+        return "idle"
+
+
+def store(state, **data):
+    temporary = ROOT / "status.tmp"
+    with temporary.open("w") as output:
+        json.dump({"state": state, **data}, output)
+        output.write("\n")
+        os.fchmod(output.fileno(), 0o644)
+        output.flush()
+        os.fsync(output.fileno())
+    temporary.replace(STATE)
+    directory = os.open(ROOT, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
+def inventory():
+    listing = pkg("query", "-a", "%n\t%v\t%o\t%a\t%k", capture=True)
+    return hashlib.sha256("\n".join(sorted(listing.splitlines())).encode()).hexdigest()
+
+
+def protected(path):
+    return ("/" + path.lstrip("./")).startswith(PROTECTED)
+
+
+def verify_payload(archives):
+    packages = {}
+    for archive in archives:
+        name, _, version = pkg("query", "-F", str(archive), "%n\t%v", capture=True).strip().partition("\t")
+        if not version or name in packages:
+            raise RuntimeError("La descarga contiene paquetes duplicados o ilegibles.")
+        with archive.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        packages[name] = {"version": version, "archive": archive.name, "sha256": digest}
+        paths = pkg("query", "-F", str(archive), "%Fp", capture=True).splitlines()
+        if name.startswith("FreeBSD-") or any(map(protected, paths)):
+            raise RuntimeError(f"{name} incluye archivos protegidos del arranque o apagado.")
+    for line in pkg("query", "-a", "%n\t%Fp", capture=True).splitlines():
+        name, _, path = line.partition("\t")
+        if name in packages and protected(path):
+            raise RuntimeError(f"{name} reemplazaría archivos protegidos del arranque o apagado.")
+    return packages
+
+
+def check_plan():
+    output = pkg("upgrade", "-nU", "-r", REPO, capture=True, offline=True)
+    if "packages to be removed" in output.lower():
+        raise RuntimeError("La actualización requiere quitar paquetes. Revisá el catálogo.")
+    print(output, end="", flush=True)
+
+
+def desktop_update_available():
+    if not CHANNEL_CONF.is_file():
+        return False
+    installed = pkg("query", "%v", DESKTOP, capture=True).strip()
+    pkg("update", "-r", CHANNEL)
+    published = pkg("rquery", "-r", CHANNEL, "%v", DESKTOP, capture=True).splitlines()
+    if not installed or len(published) != 1:
+        raise RuntimeError("No se pudo verificar la versión de escritorio en el canal de QuantumBSD.")
+    return pkg("version", "-t", installed, published[0], capture=True).strip() == "<"
+
+
+def stage():
+    if status() == "ready":
+        return
+    if status() == "applying":
+        raise RuntimeError("Hay una instalación sin resolver. Revisá el registro.")
+    store("downloading")
+    if WORK.exists():
+        shutil.rmtree(WORK)
+    cache, repository, configs = (WORK / name for name in ("cache", "repository", "repos"))
+    WORK.mkdir(mode=0o700)
+    for directory in (cache, repository, configs):
+        directory.mkdir(mode=0o700)
+    before = inventory()
+    print("Descargando actualizaciones del catálogo configurado…", flush=True)
+    if desktop_update_available():
+        repositories = ("-r", CHANNEL)
+    else:
+        repositories = ()
+        pkg("update")
+    online_plan = pkg("upgrade", "-nU", *repositories, capture=True)
+    if "packages to be removed" in online_plan.lower():
+        raise RuntimeError("La actualización requiere quitar paquetes. Revisá el catálogo.")
+    pkg("upgrade", "-FUy", *repositories, cache=cache)
+    if inventory() != before:
+        raise RuntimeError("Cambiaron los paquetes instalados durante la descarga.")
+    archives = []
+    for archive in sorted(cache.iterdir()):
+        if archive.is_file() and not archive.is_symlink() and archive.suffix in (".pkg", ".txz"):
+            target = repository / archive.name
+            archive.rename(target)
+            archives.append(target)
+    shutil.rmtree(cache)
+    if not archives:
+        if "number of packages" in online_plan.lower():
+            raise RuntimeError("El catálogo no guardó los paquetes en la caché de descarga.")
+        shutil.rmtree(WORK)
+        store("idle")
+        print("Todo al día.")
+        return
+    packages = verify_payload(archives)
+    pkg("repo", str(repository))
+    (configs / f"{REPO}.conf").write_text(
+        f'{REPO}: {{ url: "file://{repository}", signature_type: "none", enabled: yes }}\n'
+    )
+    pkg("update", "-f", "-r", REPO, offline=True)
+    check_plan()
+    (WORK / "receipt.json").write_text(json.dumps({
+        "inventory": before, "boot": boot_id(), "packages": packages,
+    }))
+    # Publish the pending state only after the package files and receipt reach disk.
+    os.sync()
+    store("ready")
+
+
+@contextmanager
+def update_screen():
+    try:
+        display = open("/dev/ttyv0", "w", encoding="utf-8")
+    except OSError:
+        display = None
+    try:
+        def show(step, detail):
+            if display is not None:
+                try:
+                    display.write(
+                        "\033[?25l\033[2J\033[H\n\n\n      \033[1;36mQuantumBSD\033[0m\n\n"
+                        f"      \033[1mActualizando sistema\033[0m\n\n      {step}   {detail}\n"
+                        "\n      Mantene el equipo encendido.\n"
+                    )
+                    display.flush()
+                except OSError:
+                    pass
+        yield show
+    finally:
+        if display is not None:
+            try:
+                with display:
+                    display.write("\033[0m\033[2J\033[H")
+            except OSError:
+                pass
+
+
+def apply():
+    if status() == "applying":
+        store("failed", error="La instalación anterior se interrumpió.")
+        return
+    if status() != "ready":
+        return
+    receipt = json.loads((WORK / "receipt.json").read_text())
+    if receipt["boot"] == boot_id():
+        return
+    store("applying")
+    with update_screen() as show:
+        show("1/3", "Verificando la descarga")
+        if inventory() != receipt["inventory"]:
+            raise RuntimeError("Cambiaron los paquetes instalados desde la descarga.")
+        for package in receipt["packages"].values():
+            with (WORK / "repository" / package["archive"]).open("rb") as stream:
+                if hashlib.file_digest(stream, "sha256").hexdigest() != package["sha256"]:
+                    raise RuntimeError("Un paquete descargado no pasó la verificación de integridad.")
+        pkg("update", "-f", "-r", REPO, offline=True)
+        check_plan()
+        cache = WORK / "cache"
+        # Validate all archive checksums before replacing the first package.
+        pkg("upgrade", "-FUy", "-r", REPO, offline=True, cache=cache)
+        show("2/3", "Instalando paquetes")
+        pkg("upgrade", "-Uy", "-r", REPO, offline=True, cache=cache)
+        installed = dict(line.split("\t", 1) for line in pkg("query", "-a", "%n\t%v", capture=True).splitlines())
+        if any(installed.get(name) != package["version"] for name, package in receipt["packages"].items()):
+            raise RuntimeError("No se instalaron todas las versiones preparadas.")
+        show("3/3", "Guardando los cambios")
+        os.sync()
+        store("applied")
+    shutil.rmtree(WORK)
+
+
+def main():
+    args = sys.argv[1:]
+    if args == ["status"]:
+        print(status())
+        return 0
+    if os.geteuid() != 0 or args not in ([], ["apply"]):
+        return 2
+    if Path("/etc/quantumbsd-live").exists():
+        print("Abrí las actualizaciones desde QuantumBSD instalado.", file=sys.stderr)
+        return 0 if args else 1
+    errors = (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError)
+    try:
+        ROOT.mkdir(mode=0o755, exist_ok=True)
+        with (ROOT / "lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                apply() if args else stage()
+            except errors as error:
+                if status() in {"downloading", "ready", "applying"}:
+                    store("failed", error=str(error))
+                raise
+    except errors as error:
+        print(f"QuantumBSD: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,421 @@
+import QtQuick
+import QtQuick.Layouts
+import Quickshell
+import Quickshell.Wayland
+import Quickshell.Services.Mpris
+import Quickshell.Services.UPower
+import qs.services
+import qs.components
+import "../notifications"
+
+// Centro de control: ajustes rápidos, volumen, brillo, música y notificaciones.
+PanelWindow {
+    id: win
+
+    readonly property bool open: Shell.controlCenterOpen
+    property real progress: 0
+    visible: open || progress > 0.001
+    onOpenChanged: {
+        anim.to = open ? 1 : 0;
+        anim.duration = open ? 380 : 180;
+        anim.easing.type = open ? Easing.OutBack : Easing.InCubic;
+        anim.restart();
+    }
+    NumberAnimation { id: anim; target: win; property: "progress"; easing.overshoot: 1.1 }
+    screen: Wm.screen
+    WlrLayershell.layer: WlrLayer.Overlay
+    WlrLayershell.namespace: "quantum-panel"
+    WlrLayershell.keyboardFocus: WlrKeyboardFocus.OnDemand
+    // Ocupa toda la pantalla (transparente) para cerrarse al hacer clic fuera del panel
+    anchors { top: true; bottom: true; left: true; right: true }
+    exclusionMode: ExclusionMode.Normal
+    color: "transparent"
+
+    MouseArea {
+        anchors.fill: parent
+        enabled: win.open
+        onClicked: Shell.controlCenterOpen = false
+    }
+
+    readonly property var player: Mpris.players.values.find(p => p.isPlaying) ?? Mpris.players.values[0] ?? null
+    readonly property string user: Quickshell.env("USER") ?? ""
+    // El centro de control tiene dos páginas: los ajustes rápidos y la lista
+    // de redes Wi-Fi (Shell.wifiPage).
+    readonly property bool wifiPage: Shell.wifiPage
+    readonly property real contentHeight: wifiPage ? wifiPageLayout.implicitHeight : layout.implicitHeight
+
+    Card {
+        id: panel
+        anchors.top: parent.top
+        anchors.right: parent.right
+        anchors.topMargin: 6
+        anchors.rightMargin: 10
+        width: Math.min(420, Math.max(0, parent.width - 20))
+        height: Math.min(win.contentHeight + 36, Math.max(0, parent.height - 16))
+        focus: true
+
+        MouseArea { anchors.fill: parent }  // los clics dentro no cierran el panel
+        Keys.onEscapePressed: {
+            if (win.wifiPage)
+                Shell.wifiPage = false;
+            else
+                Shell.controlCenterOpen = false;
+        }
+
+        opacity: Math.min(1, win.progress * 1.4)
+        scale: 0.95 + 0.05 * win.progress
+        transformOrigin: Item.TopRight
+        transform: Translate { x: (1 - win.progress) * 40 }
+
+        Flickable {
+            id: flick
+            anchors.fill: parent
+            anchors.margins: 18
+            contentWidth: width
+            contentHeight: win.contentHeight
+            clip: true
+            flickableDirection: Flickable.VerticalFlick
+            boundsBehavior: Flickable.DragOverBounds
+            rebound: Transition {
+                NumberAnimation { duration: Math.round(160 * Theme.animMult); easing.type: Easing.OutCubic }
+            }
+
+            ColumnLayout {
+                id: layout
+                width: flick.width
+                visible: !win.wifiPage
+                spacing: 14
+
+                // El nombre puede ser más ancho que el espacio disponible al lado de los accesos.
+                GridLayout {
+                    Layout.fillWidth: true
+                    columns: width < 300 ? 1 : 2
+                    rowSpacing: 8
+                    columnSpacing: 10
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        spacing: 10
+
+                        Rectangle {
+                            implicitWidth: 42
+                            implicitHeight: 42
+                            radius: 21
+                            gradient: Gradient {
+                                orientation: Gradient.Horizontal
+                                GradientStop { position: 0; color: Theme.brandCyan }
+                                GradientStop { position: 1; color: Theme.brandViolet }
+                            }
+                            Txt {
+                                anchors.centerIn: parent
+                                text: win.user.charAt(0).toUpperCase()
+                                color: "white"
+                                font.pixelSize: Theme.textLarge
+                                font.weight: Font.Bold
+                            }
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            spacing: 0
+                            Txt {
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                text: I18n.t("Hola, ") + win.user
+                                font.weight: Font.DemiBold
+                                font.pixelSize: Theme.textLarge
+                                elide: Text.ElideRight
+                            }
+                            Txt {
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                text: I18n.t("QuantumBSD")
+                                color: Theme.fgMuted
+                                font.pixelSize: Theme.textSmall
+                                elide: Text.ElideRight
+                            }
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.alignment: Qt.AlignRight
+                        spacing: 8
+                        IconButton {
+                            icon: "settings"
+                            onClicked: { Shell.closeAll(); Quickshell.execDetached(["quantum-center", "--page", "ajustes"]); }
+                        }
+                        IconButton { icon: "wallpaper"; onClicked: Shell.toggleWallpapers() }
+                        IconButton { icon: "lock"; onClicked: Shell.lock() }
+                        IconButton { icon: "power_settings_new"; onClicked: Shell.toggleSession() }
+                    }
+                }
+
+                // Volumen y brillo
+                QSlider {
+                    Layout.fillWidth: true
+                    icon: Audio.icon
+                    value: Audio.muted ? 0 : Audio.volume
+                    onMoved: v => Audio.setVolume(v)
+                    onIconClicked: Audio.toggleMute()
+                }
+                QSlider {
+                    Layout.fillWidth: true
+                    visible: Brightness.available
+                    icon: "brightness_6"
+                    value: Brightness.value
+                    onMoved: v => Brightness.set(v)
+                }
+
+                // Ajustes rápidos
+                GridLayout {
+                    id: quickTiles
+                    Layout.fillWidth: true
+                    columns: width < Math.max(300, Theme.textNormal * 18) ? 1 : 2
+                    uniformCellWidths: true
+                    rowSpacing: 8
+                    columnSpacing: 8
+
+                    ToggleTile {
+                        Layout.fillWidth: true
+                        icon: Net.icon
+                        title: I18n.t("Wi-Fi")
+                        subtitle: Net.label
+                        on: Net.wifiEnabled
+                        onToggled: Net.toggleWifi()
+                        // botón visible para elegir red (el clic derecho también sirve)
+                        moreVisible: true
+                        onMore: Shell.openWifi()
+                    }
+                    ToggleTile {
+                        Layout.fillWidth: true
+                        icon: Bt.icon
+                        title: I18n.t("Bluetooth")
+                        subtitle: Bt.label
+                        on: Bt.enabled
+                        onToggled: Bt.toggle()
+                        onMore: { Shell.closeAll(); Quickshell.execDetached(["blueman-manager"]); }
+                    }
+                    ToggleTile {
+                        Layout.fillWidth: true
+                        icon: Settings.notifications.dnd ? "do_not_disturb_on" : "do_not_disturb_off"
+                        title: I18n.t("No molestar")
+                        subtitle: Settings.notifications.dnd ? I18n.t("Activado") : I18n.t("Desactivado")
+                        on: Settings.notifications.dnd
+                        onToggled: Settings.set("notifications", "dnd", !Settings.notifications.dnd)
+                    }
+                    ToggleTile {
+                        Layout.fillWidth: true
+                        icon: "dark_mode"
+                        title: I18n.t("Modo oscuro")
+                        subtitle: Theme.dark ? I18n.t("Activado") : I18n.t("Desactivado")
+                        on: Settings.appearance.mode === "dark"
+                        onToggled: Settings.set("appearance", "mode", Settings.appearance.mode === "dark" ? "light" : "dark")
+                    }
+                    ToggleTile {
+                        Layout.fillWidth: true
+                        icon: "nightlight"
+                        title: I18n.t("Luz nocturna")
+                        subtitle: !Settings.display.nightLight ? I18n.t("Desactivada")
+                            : Settings.display.nightMode === "sunset" ? I18n.t("Al atardecer")
+                            : Settings.display.nightMode === "schedule" ? Settings.display.nightFrom + " a " + Settings.display.nightTo
+                            : I18n.t("Activada")
+                        on: Settings.display.nightLight
+                        onToggled: Shell.toggleNightLight()
+                        moreVisible: true
+                        onMore: Shell.personalizePage("display")
+                    }
+                    ToggleTile {
+                        Layout.fillWidth: true
+                        icon: "sports_esports"
+                        title: I18n.t("Modo juego")
+                        subtitle: Shell.gameMode ? I18n.t("Máximo rendimiento") : I18n.t("Desactivado")
+                        on: Shell.gameMode
+                        onToggled: Shell.setGameMode(!Shell.gameMode)
+                        moreVisible: true
+                        onMore: Shell.toggleGameBar()
+                    }
+                    ToggleTile {
+                        Layout.fillWidth: true
+                        icon: "grid_view"
+                        title: I18n.t("Mosaico")
+                        subtitle: Settings.windows.tiling ? I18n.t("Ventanas ordenadas") : I18n.t("Ventanas libres")
+                        on: Settings.windows.tiling
+                        onToggled: Settings.set("windows", "tiling", !Settings.windows.tiling)
+                    }
+                    ToggleTile {
+                        Layout.fillWidth: true
+                        icon: "palette"
+                        title: I18n.t("Colores del fondo")
+                        subtitle: Settings.appearance.dynamicColors ? I18n.t("Activado") : I18n.t("Colores Quantum")
+                        on: Settings.appearance.dynamicColors
+                        onToggled: Settings.set("appearance", "dynamicColors", !Settings.appearance.dynamicColors)
+                    }
+                    ToggleTile {
+                        Layout.fillWidth: true
+                        icon: Modes.active ? Modes.active.icon : "self_improvement"
+                        title: I18n.t("Modos")
+                        subtitle: Modes.active ? Modes.active.name : I18n.t("Ninguno")
+                        on: !!Modes.active
+                        onToggled: Modes.quickToggle()
+                        moreVisible: true
+                        onMore: Shell.personalizePage("modes")
+                    }
+                    ToggleTile {
+                        visible: KbdLight.available
+                        Layout.fillWidth: true
+                        icon: "keyboard"
+                        title: I18n.t("Luz del teclado")
+                        subtitle: KbdLight.level <= 0 ? I18n.t("Apagada")
+                            : KbdLight.maxLevel <= 4 ? I18n.t("Nivel ") + KbdLight.level + I18n.t(" de ") + KbdLight.maxLevel
+                            : Math.round(KbdLight.level / KbdLight.maxLevel * 100) + " %"
+                        on: KbdLight.level > 0
+                        onToggled: KbdLight.cycle()
+                    }
+                    ToggleTile {
+                        Layout.fillWidth: true
+                        Layout.columnSpan: KbdLight.available ? quickTiles.columns : 1      // si queda sola en su fila, ocupa todo el ancho
+                        readonly property var profiles: [PowerProfile.PowerSaver, PowerProfile.Balanced, PowerProfile.Performance]
+                        readonly property var names: [I18n.t("Ahorro"), I18n.t("Equilibrado"), I18n.t("Rendimiento")]
+                        readonly property int current: profiles.indexOf(PowerProfiles.profile)
+                        icon: current < 0 ? "battery_unknown" : ["eco", "balance", "bolt"][current]
+                        title: I18n.t("Energía")
+                        subtitle: current < 0 ? I18n.t("No disponible") : names[current]
+                        on: PowerProfiles.profile === PowerProfile.Performance
+                        opacity: current < 0 ? 0.5 : 1
+                        onToggled: {
+                            let next = (current + 1) % 3;
+                            if (profiles[next] === PowerProfile.Performance && !PowerProfiles.hasPerformanceProfile)
+                                next = 0;
+                            PowerProfiles.profile = profiles[next];
+                        }
+                    }
+                }
+
+                // Música
+                Rectangle {
+                    Layout.fillWidth: true
+                    visible: win.player !== null
+                    implicitHeight: 76
+                    radius: Theme.radius
+                    color: Theme.surfaceHigh
+                    clip: true
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.margins: 10
+                        spacing: 12
+
+                        Rectangle {
+                            implicitWidth: 56
+                            implicitHeight: 56
+                            radius: 12
+                            color: Theme.surfaceHighest
+                            clip: true
+                            Image {
+                                anchors.fill: parent
+                                source: win.player?.trackArtUrl ?? ""
+                                fillMode: Image.PreserveAspectCrop
+                                sourceSize: Qt.size(112, 112)
+                                cache: false
+                                asynchronous: true
+                            }
+                            Icon {
+                                anchors.centerIn: parent
+                                visible: !(win.player?.trackArtUrl)
+                                text: "music_note"
+                                color: Theme.fgMuted
+                            }
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+                            Txt { Layout.fillWidth: true; elide: Text.ElideRight; text: win.player?.trackTitle || I18n.t("Sin título"); font.weight: Font.DemiBold }
+                            Txt { Layout.fillWidth: true; elide: Text.ElideRight; text: win.player?.trackArtist || win.player?.identity || ""; color: Theme.fgMuted; font.pixelSize: Theme.textSmall }
+                        }
+                        IconButton { icon: "skip_previous"; onClicked: win.player.previous() }
+                        IconButton {
+                            icon: win.player?.isPlaying ? "pause" : "play_arrow"
+                            active: true
+                            onClicked: win.player.togglePlaying()
+                        }
+                        IconButton { icon: "skip_next"; onClicked: win.player.next() }
+                    }
+                }
+
+                // Notificaciones
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.topMargin: 4
+                    Txt {
+                        Layout.fillWidth: true
+                        text: I18n.t("Notificaciones")
+                        font.weight: Font.Bold
+                        font.pixelSize: Theme.textLarge
+                    }
+                    Txt {
+                        visible: Notifs.count > 0
+                        text: I18n.t("Borrar todo")
+                        color: Theme.primary
+                        font.weight: Font.DemiBold
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: Notifs.clearAll()
+                        }
+                    }
+                }
+
+                // Historial: solo se decodifican imágenes cercanas a la vista.
+                ColumnLayout {
+                    id: historyLayout
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    Repeater {
+                        model: Notifs.list
+                        NotifCard {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            notif: modelData
+                            readonly property real rowTop: layout.y + historyLayout.y + y
+                            previewActive: win.visible && !win.wifiPage
+                                && rowTop + height >= flick.contentY - 140
+                                && rowTop <= flick.contentY + flick.height + 140
+                        }
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.topMargin: 10
+                        Layout.bottomMargin: 10
+                        visible: Notifs.count === 0
+                        spacing: 6
+                        Icon {
+                            Layout.alignment: Qt.AlignHCenter
+                            text: "notifications_paused"
+                            size: 30
+                            color: Theme.fgMuted
+                        }
+                        Txt {
+                            Layout.alignment: Qt.AlignHCenter
+                            text: I18n.t("Todo al día")
+                            color: Theme.fgMuted
+                        }
+                    }
+                }
+            }
+
+            // Página de redes Wi-Fi
+            ColumnLayout {
+                id: wifiPageLayout
+                width: flick.width
+                visible: win.wifiPage
+                y: win.wifiPage ? 0 : layout.implicitHeight
+                spacing: 14
+
+                WifiView { Layout.fillWidth: true; Layout.minimumWidth: 0 }
+            }
+        }
+    }
+}

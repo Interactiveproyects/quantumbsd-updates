@@ -1,0 +1,54 @@
+#!/usr/local/bin/python3.12
+"""List native updates and refresh the signed QuantumBSD catalog as a regular user."""
+
+import re
+from pathlib import Path
+import subprocess
+import tempfile
+
+PKG = "/usr/local/sbin/pkg-static"
+CHANNEL = "QuantumBSD"
+DESKTOP = "quantum-game-bar"
+REPOS = Path("/usr/local/etc/pkg/repos")
+
+
+def run(*args):
+    return subprocess.run(
+        [PKG, *args], capture_output=True, text=True, timeout=45,
+        env={"PATH": "/usr/local/sbin:/usr/sbin:/sbin:/usr/bin:/bin", "LC_ALL": "C"},
+    )
+
+
+def desktop_release():
+    if not (REPOS / f"{CHANNEL}.conf").is_file():
+        return None
+    installed = run("query", "%v", DESKTOP)
+    if installed.returncode or not installed.stdout.strip():
+        return None
+    before = installed.stdout.strip()
+    with tempfile.TemporaryDirectory(prefix="quantum-catalog-") as catalog:
+        args = ("-o", f"PKG_DBDIR={catalog}", "-R", str(REPOS))
+        if run(*args, "update", "-r", CHANNEL).returncode:
+            return None
+        versions = run(*args, "rquery", "-r", CHANNEL, "%v", DESKTOP)
+        available = versions.stdout.splitlines()
+        if versions.returncode or len(available) != 1:
+            return None
+        after = available[0]
+        comparison = run("version", "-t", before, after)
+        if not comparison.returncode and comparison.stdout.strip() == "<":
+            return before, after
+    return None
+
+
+baseline = run("version", "-vRl", "<")
+release = desktop_release()
+for line in baseline.stdout.splitlines():
+    match = re.match(r"(.+)-(\S+)\s+<\s+needs updating \(remote has (\S+)\)", line)
+    if match and match[1] != DESKTOP:
+        print(match[1], match[2], "->", match[3])
+if release:
+    print("#" + DESKTOP)
+    print(DESKTOP, release[0], "->", release[1])
+elif baseline.returncode not in (0, 1):
+    raise SystemExit(baseline.stderr.strip() or "No se pudo consultar el catálogo de FreeBSD")
