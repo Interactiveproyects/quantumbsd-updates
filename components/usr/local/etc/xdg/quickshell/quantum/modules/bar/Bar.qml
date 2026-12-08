@@ -16,7 +16,6 @@ Variants {
 
         required property ShellScreen modelData
 
-        readonly property bool neon: Parts.top === "neon"
         readonly property bool floating: Settings.layout.topBar.floating
         // Ocultar automáticamente: se asoma al llevar el mouse al borde de arriba (las ventanas usan toda la altura)
         readonly property bool autohide: Settings.layout.topBar.autohide ?? false
@@ -66,7 +65,7 @@ Variants {
         }
 
         component Section: Card {
-            radius: bar.neon ? 4 : height / 2
+            radius: height / 2
             color: bar.floating ? Theme.alpha(Theme.panelBase, bar.bgOpacity) : "transparent"
             border.width: bar.floating && bar.bgOpacity > 0.05 ? 1 : 0
             implicitHeight: 42
@@ -76,25 +75,6 @@ Variants {
                 id: row
                 anchors.centerIn: parent
                 spacing: 4
-            }
-        }
-
-        Row {
-            visible: bar.neon && bar.bgOpacity > 0.05
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.bottom: parent.bottom
-            spacing: 2
-            height: 3
-            opacity: Math.min(1, bar.bgOpacity * 1.4)
-            Repeater {
-                model: Theme.neonTiles
-                Rectangle {
-                    required property color modelData
-                    width: (content.width - 4) / 3
-                    height: 3
-                    color: modelData
-                }
             }
         }
 

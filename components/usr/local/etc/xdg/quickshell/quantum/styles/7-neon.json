@@ -1,9 +1,0 @@
-{
-  "name": "Neon",
-  "description": "Frutiger Metro con mosaicos cian, magenta y lima",
-  "settings": {
-    "appearance": { "mode": "dark", "accent": "#46DFFF", "dynamicColors": false, "panelOpacity": 0.96 },
-    "layout": { "style": "split", "launcher": "quantum", "topBar": { "floating": false } },
-    "windows": { "corners": "sharp" }
-  }
-}

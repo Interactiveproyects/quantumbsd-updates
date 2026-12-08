@@ -1,6 +1,6 @@
 # Actualizaciones de QuantumBSD
 
-Canal estable de paquetes del escritorio QuantumBSD 2.0 Pulsar para FreeBSD amd64. El catálogo está firmado y su clave pública queda instalada en cada equipo. La primera actualización incluye Neon y las correcciones de la Barra de Juego.
+Canal estable de paquetes del escritorio QuantumBSD 2.0 Pulsar para FreeBSD amd64. El catálogo está firmado y su clave pública queda instalada en cada equipo. La actualización mantiene el aspecto original de QuantumBSD y agrega la elección de videos MP4 como fondo de pantalla.
 
 ## Activar el canal
 

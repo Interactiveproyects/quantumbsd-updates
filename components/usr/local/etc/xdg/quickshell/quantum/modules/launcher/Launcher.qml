@@ -331,17 +331,6 @@ PanelWindow {
                                     }
                                 }
 
-                                Rectangle {
-                                    visible: Theme.neon && !win.listMode
-                                    anchors.fill: parent
-                                    anchors.margins: 5
-                                    radius: Theme.radiusSmall
-                                    readonly property color accent: Theme.neonTiles[cell.index % Theme.neonTiles.length]
-                                    color: Qt.tint(Theme.surfaceContainer, Theme.alpha(accent, 0.22))
-                                    border.width: cell.index === grid.currentIndex ? 2 : 1
-                                    border.color: Theme.alpha(accent, cell.index === grid.currentIndex ? 1 : 0.42)
-                                }
-
                                 // cuadrícula: ícono grande y nombre
                                 ColumnLayout {
                                     visible: !win.listMode

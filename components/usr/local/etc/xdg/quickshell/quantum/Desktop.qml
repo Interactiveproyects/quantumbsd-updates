@@ -34,7 +34,7 @@ Scope {
     BatteryWatch {}
     OutputsWatch {}
     // La barra de arriba y el dock salen de Parts: los del estilo, o mezclados (Personalizar → Estilos → Mezclar)
-    LazyLoader { active: Parts.top === "caelestial" || Parts.top === "neon"; Scope { Bar {} DashboardZone {} } }
+    LazyLoader { active: Parts.top === "caelestial"; Scope { Bar {} DashboardZone {} } }
     // Nimbus: píldoras arriba (la del centro se vuelve el panel)
     LazyLoader { active: Parts.top === "nimbus"; NimbusBar {} }
     LazyLoader { active: Parts.top === "serpantium"; Scope { SerpBar {} SerpPanels {} SerpLauncher {} } }

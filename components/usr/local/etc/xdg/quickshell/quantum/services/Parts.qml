@@ -3,15 +3,15 @@ pragma Singleton
 import QtQuick
 import Quickshell
 
-// Qué partes del escritorio se usan. Por defecto, las del estilo elegido (Caelestial, Serpantium, Nimbus, Aurora o Neon);
+// Qué partes del escritorio se usan. Por defecto, las del estilo elegido (Caelestial, Serpantium, Nimbus o Aurora);
 // en Personalizar → Estilos → «Mezclar» se puede tomar cada parte de un estilo distinto, por ejemplo la barra de
 // Aurora con el dock de Caelestial. Vacío = «según el estilo».
 Singleton {
     id: root
 
     readonly property string shell: Settings.ui.shell
-    // barra de arriba: caelestial | serpantium | nimbus | aurora | neon | none
-    readonly property string top: Settings.ui.mixTop || ({ caelestial: "caelestial", serpantium: "serpantium", nimbus: "nimbus", aurora: "aurora", neon: "neon" })[shell] || "caelestial"
+    // barra de arriba: caelestial | serpantium | nimbus | aurora | none
+    readonly property string top: Settings.ui.mixTop || ({ caelestial: "caelestial", serpantium: "serpantium", nimbus: "nimbus", aurora: "aurora" })[shell] || "caelestial"
     // abajo: quantum (el dock de Quantum) | aurora (el dock de cristal de Aurora) | none
     readonly property string dock: Settings.ui.mixDock
         || (shell === "aurora" ? "aurora" : shell === "serpantium" ? (Settings.ui.serpApps === "dock" ? "quantum" : "none") : "quantum")

@@ -35,6 +35,13 @@ Singleton {
     readonly property string stillsDir: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/quantum/stills"
     function isAnimated(p: string): bool { return /\.(mp4|webm|mkv|mov|m4v|gif)$/i.test(p || ""); }
     function isVideo(p: string): bool { return /\.(mp4|webm|mkv|mov|m4v)$/i.test(p || ""); }
+    // Filtros del selector de archivos. «Todos los archivos» va primero porque el
+    // portal nativo de GTK a veces solo aplica el primer filtro; con «Imágenes»
+    // delante, los videos MP4 no aparecían. También se listan las mayúsculas.
+    readonly property var wallFileFilters: [
+        "Todos los archivos (*)",
+        "Imágenes y fondos animados (*.png *.jpg *.jpeg *.webp *.gif *.mp4 *.webm *.mkv *.mov *.m4v *.PNG *.JPG *.JPEG *.WEBP *.GIF *.MP4 *.WEBM *.MKV *.MOV *.M4V)"
+    ]
     function resolveWallpaper(p: string): string {
         const old = (Quickshell.env("QUANTUM_WALLPAPERS") || "/usr/local/share/backgrounds/quantum") + "/animados/pulsar.mp4";
         return p === old ? defaultWallpaper : p;
@@ -141,7 +148,7 @@ Singleton {
         for (const sec of visualSections)
             out[sec] = _read(adapter[sec], defaults[sec]);
         out.appearance.wallpaper = adapter.appearance.wallpaper;
-        out.ui = { style: adapter.ui.style, shell: adapter.ui.shell, before: adapter.ui.before };
+        out.ui = { style: adapter.ui.style };
         return out;
     }
 
@@ -222,24 +229,15 @@ Singleton {
     // Aplica un estilo (valores parciales) sobre los de fábrica; el fondo se conserva
     // salvo que el estilo traiga uno.
     function applyStyle(id: string, values: var): void {
-        if (id === "neon") {
-            const v = _deepMerge({}, values || {});
-            const a = appearance;
-            const before = ["serpantium", "nimbus", "neon"].includes(ui.shell) ? ui.before
-                : { wallpaper: a.wallpaper, accent: a.accent, dynamicColors: a.dynamicColors, mode: a.mode };
-            v.ui = { style: id, shell: "neon", before: before ?? {} };
-            setMany(v);
-            return;
-        }
         const v = _deepMerge(defaults, values || {});
-        v.ui = ui.shell === "neon" ? { style: id, shell: "caelestial" } : { style: id };
+        v.ui = { style: id };
         setMany(v);
     }
 
     // Vuelve todo lo visual a como viene Quantum (incluido el fondo).
     function resetAll(): void {
         const v = _deepMerge(defaults, { appearance: { wallpaper: root.defaultWallpaper } });
-        v.ui = ui.shell === "neon" ? { style: "quantum", shell: "caelestial" } : { style: "quantum" };
+        v.ui = { style: "quantum" };
         setMany(v);
     }
 

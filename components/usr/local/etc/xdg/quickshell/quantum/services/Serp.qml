@@ -49,17 +49,15 @@ Singleton {
         if (id === Settings.ui.shell) return;
         const a = Settings.appearance;
         // todo en una sola escritura: dos seguidas se pisaban al recargar el archivo
-        const coloredShells = ["serpantium", "nimbus", "neon"];
-        if (coloredShells.includes(id)) {
-            if (!coloredShells.includes(Settings.ui.shell))
+        if (id === "serpantium" || id === "nimbus") {
+            // lo de antes se guarda solo al salir de Caelestial (entre Serpantium y Nimbus se conserva)
+            if (Settings.ui.shell !== "serpantium" && Settings.ui.shell !== "nimbus")
                 Settings.ui.before = { wallpaper: a.wallpaper, accent: a.accent, dynamicColors: a.dynamicColors, mode: a.mode };
             const look = {};
-            if (!keepLook) Object.assign(look, { mode: "dark", dynamicColors: false, accent: ({ serpantium: "#F4A7C9", nimbus: "#9FE0CC", neon: "#46DFFF" })[id] });
+            if (!keepLook) Object.assign(look, { mode: "dark", dynamicColors: false, accent: id === "serpantium" ? "#F4A7C9" : "#9FE0CC" });
             if (!keepWallpaper && id === "serpantium") look.wallpaper = root.wallpaper;
-            if (!keepWallpaper && (id === "nimbus" || id === "neon") && a.wallpaper === root.wallpaper) look.wallpaper = (Settings.ui.before ?? {}).wallpaper ?? Settings.defaultWallpaper;
-            const ui = { shell: id };
-            if (Settings.ui.style === "neon" && id !== "neon") ui.style = "custom";
-            Settings.setMany(Object.keys(look).length ? { appearance: look, ui } : { ui });
+            if (!keepWallpaper && id === "nimbus" && a.wallpaper === root.wallpaper) look.wallpaper = (Settings.ui.before ?? {}).wallpaper ?? Settings.defaultWallpaper;
+            Settings.setMany(Object.keys(look).length ? { appearance: look, ui: { shell: id } } : { ui: { shell: id } });
         } else if (id === "aurora" && Settings.ui.shell === "caelestial") {
             // de Caelestial a Aurora: tus colores y tu fondo se quedan como están
             Settings.setMany({ ui: { shell: id } });
@@ -68,9 +66,7 @@ Singleton {
             const back = { accent: b.accent ?? Settings.defaults.appearance.accent, dynamicColors: b.dynamicColors ?? false, mode: b.mode ?? "dark" };
             // si el fondo de ahora no es el rosado de Serpantium, lo eligió la persona: se queda
             if (a.wallpaper === root.wallpaper) back.wallpaper = b.wallpaper ?? Settings.defaultWallpaper;
-            const ui = { shell: id };
-            if (Settings.ui.style === "neon") ui.style = "custom";
-            Settings.setMany({ appearance: back, ui });
+            Settings.setMany({ appearance: back, ui: { shell: id } });
         }
         panel = "";
     }

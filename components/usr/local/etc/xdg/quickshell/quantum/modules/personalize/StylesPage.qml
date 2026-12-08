@@ -92,10 +92,7 @@ ColumnLayout {
     // La miniatura de un estilo, con tu fondo actual (salvo que el estilo traiga uno).
     function preview(st: var): var {
         const v = Object.assign({}, st.settings);
-        const wallpaper = st.id === "neon"
-            ? (Quickshell.env("QUANTUM_WALLPAPERS") || "/usr/local/share/backgrounds/quantum") + "/neon-frutiger-metro.png"
-            : Settings.appearance.wallpaper;
-        v.appearance = Object.assign({ wallpaper }, st.settings.appearance ?? {});
+        v.appearance = Object.assign({ wallpaper: Settings.appearance.wallpaper }, st.settings.appearance ?? {});
         return v;
     }
 
@@ -137,9 +134,7 @@ ColumnLayout {
     // ------------------------------------------------------------ forma del shell
     Group {
         title: I18n.t("Forma del shell")
-        help: Settings.ui.shell === "neon"
-            ? I18n.t("Neon: mosaicos de color y líneas cian, magenta y lima, inspirados en Frutiger Metro.")
-            : Settings.ui.shell === "serpantium"
+        help: Settings.ui.shell === "serpantium"
             ? I18n.t("Serpantium: barra de píldoras, paneles oscuros y tonos rosados. Inspirado en Serpantinum de ilyamiro.")
             : Settings.ui.shell === "nimbus"
             ? I18n.t("Nimbus: píldoras flotantes y un panel que se estira como una gota, con tu día, tu PC y tu música.")
@@ -148,7 +143,7 @@ ColumnLayout {
             : I18n.t("Caelestial: barra arriba, dock y paneles de vidrio. Inspirado en Caelestia Shell, pero más liviano.")
         icon: "dashboard"
         Segmented {
-            options: [{ v: "caelestial", t: I18n.t("Caelestial"), i: "blur_on" }, { v: "serpantium", t: I18n.t("Serpantium"), i: "terminal" }, { v: "nimbus", t: I18n.t("Nimbus"), i: "cloud" }, { v: "aurora", t: I18n.t("Aurora"), i: "wb_twilight" }, { v: "neon", t: "Neon", i: "grid_view" }]
+            options: [{ v: "caelestial", t: I18n.t("Caelestial"), i: "blur_on" }, { v: "serpantium", t: I18n.t("Serpantium"), i: "terminal" }, { v: "nimbus", t: I18n.t("Nimbus"), i: "cloud" }, { v: "aurora", t: I18n.t("Aurora"), i: "wb_twilight" }]
             value: Settings.ui.shell
             onPicked: v => Serp.choose(v, false, false)
         }
@@ -165,7 +160,7 @@ ColumnLayout {
             Repeater {
                 model: [
                     { key: "mixTop", t: I18n.t("Barra de arriba"), opts: [{ v: "", t: I18n.t("Según el estilo") }, { v: "caelestial", t: I18n.t("Caelestial") }, { v: "serpantium", t: I18n.t("Serpantium") },
-                                                                     { v: "nimbus", t: I18n.t("Nimbus") }, { v: "aurora", t: I18n.t("Aurora") }, { v: "neon", t: "Neon" }, { v: "none", t: I18n.t("Ninguna") }] },
+                                                                     { v: "nimbus", t: I18n.t("Nimbus") }, { v: "aurora", t: I18n.t("Aurora") }, { v: "none", t: I18n.t("Ninguna") }] },
                     { key: "mixDock", t: I18n.t("Abajo"), opts: [{ v: "", t: I18n.t("Según el estilo") }, { v: "quantum", t: I18n.t("Dock de Quantum") }, { v: "aurora", t: I18n.t("Dock de Aurora") },
                                                             { v: "none", t: I18n.t("Nada") }] },
                     { key: "mixDesk", t: I18n.t("Íconos del escritorio"), opts: [{ v: "", t: I18n.t("Según el estilo") }, { v: "quantum", t: I18n.t("De Quantum") }, { v: "aurora", t: I18n.t("De Aurora") }] }

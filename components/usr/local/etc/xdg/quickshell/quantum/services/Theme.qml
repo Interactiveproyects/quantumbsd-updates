@@ -18,12 +18,6 @@ Singleton {
         return c[name] ?? fallback;
     }
 
-    readonly property bool neon: Parts.shell === "neon"
-    readonly property color neonCyan: "#46DFFF"
-    readonly property color neonPink: "#FA59C9"
-    readonly property color neonLime: "#C6F55B"
-    readonly property var neonTiles: [neonCyan, neonPink, neonLime]
-
     // Superficies
     readonly property color surface: col("surface", "#13121c")
     readonly property color surfaceLow: col("surface_container_low", "#1b1a24")
@@ -65,9 +59,9 @@ Singleton {
 
     // Formas
     readonly property string corners: Settings.windows?.corners ?? "soft"
-    readonly property int radiusSmall: corners === "sharp" ? (neon ? 3 : 6) : (corners === "round" ? 14 : 10)
-    readonly property int radius: corners === "sharp" ? (neon ? 5 : 10) : (corners === "round" ? 20 : 16)
-    readonly property int radiusLarge: corners === "sharp" ? (neon ? 7 : 14) : (corners === "round" ? 28 : 24)
+    readonly property int radiusSmall: corners === "sharp" ? 6 : (corners === "round" ? 14 : 10)
+    readonly property int radius: corners === "sharp" ? 10 : (corners === "round" ? 20 : 16)
+    readonly property int radiusLarge: corners === "sharp" ? 14 : (corners === "round" ? 28 : 24)
     readonly property int gap: 10
     // Tamaño de la barra de tareas (Personalizar): pequeño / mediano / grande
     readonly property real dockScale: Settings.dock?.size === "small" ? 0.86 : (Settings.dock?.size === "large" ? 1.18 : 1.0)
