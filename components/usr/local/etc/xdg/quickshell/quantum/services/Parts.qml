@@ -10,16 +10,17 @@ Singleton {
     id: root
 
     readonly property string shell: Settings.ui.shell
+    readonly property bool metro: Settings.layout.launcher === "metro" || Settings.ui.style === "neon"
     // barra de arriba: caelestial | serpantium | nimbus | aurora | none
-    readonly property string top: Settings.ui.mixTop || ({ caelestial: "caelestial", serpantium: "serpantium", nimbus: "nimbus", aurora: "aurora" })[shell] || "caelestial"
+    readonly property string top: metro ? "caelestial" : Settings.ui.mixTop || ({ caelestial: "caelestial", serpantium: "serpantium", nimbus: "nimbus", aurora: "aurora" })[shell] || "caelestial"
     // abajo: quantum (el dock de Quantum) | aurora (el dock de cristal de Aurora) | none
-    readonly property string dock: Settings.ui.mixDock
+    readonly property string dock: metro ? "quantum" : Settings.ui.mixDock
         || (shell === "aurora" ? "aurora" : shell === "serpantium" ? (Settings.ui.serpApps === "dock" ? "quantum" : "none") : "quantum")
     // íconos del escritorio: quantum | aurora
-    readonly property string desk: Settings.ui.mixDesk || (shell === "aurora" ? "aurora" : "quantum")
+    readonly property string desk: metro ? "quantum" : Settings.ui.mixDesk || (shell === "aurora" ? "aurora" : "quantum")
     // centro de control y menú Inicio: los de Quantum, o los de Aurora (estilo macOS / Spotlight)
-    readonly property string cc: Settings.ui.mixCc || (top === "aurora" ? "aurora" : "quantum")
-    readonly property string launcher: Settings.ui.mixLauncher || (top === "aurora" ? "aurora" : "quantum")
+    readonly property string cc: metro ? "quantum" : Settings.ui.mixCc || (top === "aurora" ? "aurora" : "quantum")
+    readonly property string launcher: metro ? "quantum" : Settings.ui.mixLauncher || (top === "aurora" ? "aurora" : "quantum")
     readonly property bool mixed: !!(Settings.ui.mixTop || Settings.ui.mixDock || Settings.ui.mixDesk || Settings.ui.mixCc || Settings.ui.mixLauncher)
 
     // qué partes de Aurora hay que encender (Aurora corre como un proceso aparte)

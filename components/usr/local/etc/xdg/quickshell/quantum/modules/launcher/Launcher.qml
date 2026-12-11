@@ -19,7 +19,8 @@ PanelWindow {
     id: win
 
     readonly property bool clipMode: Shell.clipboardMode
-    readonly property string style: clipMode ? "quantum" : (Settings.layout.launcher || "quantum")
+    readonly property string style: clipMode ? "quantum" : Parts.metro ? "metro" : (Settings.layout.launcher || "quantum")
+    readonly property bool metro: style === "metro"
     readonly property bool listMode: clipMode || style === "windows" || style === "spotlight" || style === "side"
     readonly property bool dockTop: !Serp.on && Settings.dock.position === "top"
     readonly property int barSpace: Math.round(56 * Theme.dockScale) + 22     // alto de la barra + aire
@@ -101,6 +102,7 @@ PanelWindow {
                 return Qt.rect(10, win.dockTop ? win.barSpace : sh - h - win.barSpace, w, h);
             }
             case "full":
+            case "metro":
                 return Qt.rect(0, 0, sw, sh);
             case "spotlight": {
                 const w = Math.min(680, sw - 40);
@@ -124,9 +126,9 @@ PanelWindow {
         }
         x: box.x; y: box.y; width: box.width; height: box.height
         Behavior on height { enabled: win.style === "spotlight"; NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }
-        radius: win.style === "full" ? 0 : Theme.radiusLarge
-        color: win.style === "full" ? "transparent" : Theme.alpha(Theme.panelBase, 0.94)
-        border.width: win.style === "full" ? 0 : 1
+        radius: win.metro || win.style === "full" ? 0 : Theme.radiusLarge
+        color: win.metro ? "#141618" : win.style === "full" ? "transparent" : Theme.alpha(Theme.panelBase, 0.94)
+        border.width: win.metro || win.style === "full" ? 0 : 1
         opacity: Math.min(1, enter * 1.3)
         // entrada: cada estilo llega desde su lado
         scale: win.style === "full" ? 1.06 - 0.06 * enter : win.style === "spotlight" ? 0.94 + 0.06 * enter
@@ -142,7 +144,7 @@ PanelWindow {
 
         // línea de color de Quantum arriba
         Rectangle {
-            visible: win.style !== "full"
+            visible: !win.metro && win.style !== "full"
             anchors.top: parent.top
             anchors.horizontalCenter: parent.horizontalCenter
             width: parent.width - 2 * parent.radius
@@ -151,9 +153,9 @@ PanelWindow {
             gradient: Gradient {
                 orientation: Gradient.Horizontal
                 GradientStop { position: 0; color: "transparent" }
-                GradientStop { position: 0.25; color: Theme.brandCyan }
-                GradientStop { position: 0.5; color: Theme.brandIndigo }
-                GradientStop { position: 0.75; color: Theme.brandViolet }
+                GradientStop { position: 0.25; color: win.metro ? Theme.metroTiles[0] : Theme.brandCyan }
+                GradientStop { position: 0.5; color: win.metro ? Theme.metroTiles[0] : Theme.brandIndigo }
+                GradientStop { position: 0.75; color: win.metro ? Theme.metroTiles[0] : Theme.brandViolet }
                 GradientStop { position: 1; color: "transparent" }
             }
         }
@@ -167,8 +169,8 @@ PanelWindow {
             Rectangle {
                 readonly property bool big: win.style === "full" || win.style === "spotlight" || win.style === "top"
                 implicitHeight: big ? 60 : 50
-                radius: win.style === "windows" ? Theme.radiusSmall : height / 2
-                color: Theme.surfaceHigh
+                radius: win.metro ? 0 : win.style === "windows" ? Theme.radiusSmall : height / 2
+                color: win.metro ? "#272b2f" : Theme.surfaceHigh
                 border.width: search.activeFocus ? 2 : 0
                 border.color: Theme.primary
             }
@@ -236,7 +238,7 @@ PanelWindow {
                 visible: win.style === "windows"
                 Layout.fillHeight: true
                 Layout.preferredWidth: 52
-                color: Theme.alpha(Theme.surfaceLow, 0.9)
+                color: win.metro ? "#202327" : Theme.alpha(Theme.surfaceLow, 0.9)
                 topLeftRadius: card.radius; bottomLeftRadius: card.radius
                 ColumnLayout {
                     anchors.fill: parent; anchors.topMargin: 10; anchors.bottomMargin: 10
@@ -257,8 +259,17 @@ PanelWindow {
                 // pantalla completa: todo al centro
                 Layout.leftMargin: win.style === "full" ? Math.max(60, (card.width - 1200) / 2) : Layout.margins
                 Layout.rightMargin: win.style === "full" ? Math.max(60, (card.width - 1200) / 2) : Layout.margins
-                Layout.topMargin: win.style === "full" ? Math.max(60, card.height * 0.1) : win.style === "windows" ? 14 : 0
+                Layout.topMargin: win.metro ? Math.min(40, card.height * 0.06) : win.style === "full" ? Math.max(60, card.height * 0.1) : win.style === "windows" ? 14 : 0
                 spacing: 14
+
+                Txt {
+                    visible: win.metro
+                    Layout.fillWidth: true
+                    text: I18n.t("Aplicaciones")
+                    font.pixelSize: Math.round(34 * Theme.textScale)
+                    font.weight: Font.Normal
+                    color: "white"
+                }
 
                 // buscador arriba (todos menos Windows)
                 Loader {
@@ -293,13 +304,14 @@ PanelWindow {
                             clip: true
                             model: win.results
                             cellWidth: win.listMode ? width : width / columns
-                            cellHeight: win.clipMode ? 52 : win.listMode ? 50 : win.style === "full" ? 140 : 118
+                            cellHeight: win.metro ? cellWidth : win.clipMode ? 52 : win.listMode ? 50 : win.style === "full" ? 140 : 118
                             currentIndex: 0
                             highlightFollowsCurrentItem: true
                             highlightMoveDuration: Theme.animFast
                             boundsBehavior: Flickable.StopAtBounds
 
                             highlight: Rectangle {
+                                visible: !win.metro
                                 radius: win.listMode ? Theme.radiusSmall : Theme.radius
                                 color: Theme.alpha(Theme.primary, 0.16)
                                 border.width: 1
@@ -318,9 +330,18 @@ PanelWindow {
                                 readonly property bool firstOfLetter: win.style === "windows" && !search.text && cell.index >= 0
                                     && (cell.index === 0 || (win.results[cell.index - 1]?.name ?? "").charAt(0).toUpperCase() !== cell.letter)
 
+                                Rectangle {
+                                    visible: win.metro
+                                    anchors.fill: parent
+                                    anchors.margins: 4
+                                    color: Theme.metroTiles[cell.index % Theme.metroTiles.length]
+                                    border.width: grid.currentIndex === cell.index ? 2 : 0
+                                    border.color: "white"
+                                }
+
                                 MouseArea {
                                     anchors.fill: parent
-                                    anchors.margins: 3
+                                    anchors.margins: win.metro ? 4 : 3
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
                                     acceptedButtons: Qt.LeftButton | Qt.RightButton
@@ -347,7 +368,7 @@ PanelWindow {
                                         horizontalAlignment: Text.AlignHCenter
                                         text: win.clipMode ? "" : cell.modelData.name
                                         font.pixelSize: Theme.textSmall + (win.style === "full" ? 2 : 1)
-                                        color: win.style === "full" ? "white" : Theme.fg
+                                        color: win.metro || win.style === "full" ? "white" : Theme.fg
                                         wrapMode: Text.Wrap
                                         maximumLineCount: 2
                                     }
@@ -401,7 +422,7 @@ PanelWindow {
                                 anchors.centerIn: parent
                                 visible: win.results.length === 0
                                 text: win.clipMode ? I18n.t("Aún no has copiado nada") : I18n.t("No encontré nada con «") + search.text + I18n.t("»… supongo")
-                                color: win.style === "full" ? "white" : Theme.fgMuted
+                                color: win.metro || win.style === "full" ? "white" : Theme.fgMuted
                             }
                         }
                     }
@@ -460,13 +481,13 @@ PanelWindow {
 
                 // Pie: usuario, ayuda y apagado (quantum, panel lateral y desde arriba)
                 Rectangle {
-                    visible: win.style === "quantum" || win.style === "side" || win.style === "top"
+                    visible: win.metro || win.style === "quantum" || win.style === "side" || win.style === "top"
                     Layout.fillWidth: true
                     Layout.leftMargin: -18
                     Layout.rightMargin: -18
                     Layout.bottomMargin: -18
                     implicitHeight: 60
-                    color: Theme.alpha(Theme.surfaceLow, 0.9)
+                    color: win.metro ? "#202327" : Theme.alpha(Theme.surfaceLow, 0.9)
                     bottomLeftRadius: card.radius
                     bottomRightRadius: card.radius
                     Rectangle { anchors.top: parent.top; width: parent.width; height: 1; color: Theme.alpha(Theme.fg, 0.06) }
@@ -541,12 +562,12 @@ PanelWindow {
     // círculo con la inicial del usuario
     component Avatar: Rectangle {
         property int size: 34
-        implicitWidth: size; implicitHeight: size; radius: size / 2
+        implicitWidth: size; implicitHeight: size; radius: win.metro ? 0 : size / 2
         gradient: Gradient {
             orientation: Gradient.Horizontal
-            GradientStop { position: 0; color: Theme.brandCyan }
-            GradientStop { position: 0.5; color: Theme.brandIndigo }
-            GradientStop { position: 1; color: Theme.brandViolet }
+            GradientStop { position: 0; color: win.metro ? Theme.metroTiles[0] : Theme.brandCyan }
+            GradientStop { position: 0.5; color: win.metro ? Theme.metroTiles[0] : Theme.brandIndigo }
+            GradientStop { position: 1; color: win.metro ? Theme.metroTiles[0] : Theme.brandViolet }
         }
         Txt { anchors.centerIn: parent; text: win.user.charAt(0).toUpperCase(); color: "white"; font.weight: Font.Bold }
     }

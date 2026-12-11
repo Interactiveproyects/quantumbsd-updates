@@ -1,0 +1,218 @@
+#!/usr/local/bin/python3.12
+"""Repair only Quantum session files on an offline, explicitly selected UFS root."""
+import runpy
+import contextlib,fcntl,hashlib,importlib.machinery,json,os,pathlib,re,shutil,subprocess,sys,tarfile,tempfile,time
+base=pathlib.Path('/usr/local/libexec/quantum-bsd')
+installer=importlib.machinery.SourceFileLoader('quantum_installer',str(base/'installer')).load_module()
+FILES=['usr/local/bin/quantum-session','usr/local/bin/quantum-shell-start','usr/local/libexec/quantum-bsd/shell-supervisor','usr/local/etc/xdg/quickshell/quantum/shell.qml','usr/local/etc/xdg/quickshell/quantum/modules/Splash.qml']
+# Keep the repaired session self-contained when updating an older installation.
+FILES += ['boot/quantum-early.png',
+          'boot/lua/local.lua',
+          'usr/local/etc/rc.d/quantum_runtime',
+          'usr/local/etc/xdg/quickshell/quantum/Desktop.qml',
+          'usr/local/share/sddm/themes/quantum/Main.qml',
+          'usr/local/libexec/quantum-bsd/boot-animation',
+          'usr/local/libexec/quantum-bsd/install-animation-packages',
+          'usr/local/etc/rc.d/quantum_boot_animation',
+          'usr/local/share/quantum/animations/boot.mp4',
+          'usr/local/share/quantum/animations/desktop-loading.mp4',
+          'usr/local/share/quantum/animations/logo.png',
+          'usr/local/share/quantum/animations/manifest.json',
+          'usr/local/share/quantum/native-packages/animation-packages.json']
+for package in ('ffnvcodec-headers','libXpresent','libarchive','luajit','uchardet','gstreamer1-libav','mpv'):
+ FILES.append('usr/local/share/quantum/native-packages/'+package+'.pkg')
+FILES += ['usr/local/libexec/quantum-bsd/live-boot-display',
+          'usr/local/libexec/quantum-bsd/animation-frame-player',
+          'usr/local/libexec/quantum-bsd/display-setup',
+          'usr/local/etc/sddm.conf.d/90-quantum-animation.conf',
+          'usr/local/share/quantum/animations/frame-sequence.json']
+FILES=list(dict.fromkeys(FILES + ['usr/local/etc/xdg/quickshell/quantum/services/Sounds.qml'] + ['usr/local/bin/quantum-bluetooth', 'usr/local/bin/quantum-session', 'usr/local/bin/quantum-session-control', 'usr/local/etc/rc.d/quantum_runtime', 'usr/local/etc/sudoers.d/20-quantum-power', 'usr/local/libexec/quantum-bsd/animation-audio', 'usr/local/libexec/quantum-bsd/animation-audio-pcm', 'usr/local/libexec/quantum-bsd/animation-frame-player', 'usr/local/libexec/quantum-bsd/audio-session', 'usr/local/libexec/quantum-bsd/bluetooth-control', 'usr/local/libexec/quantum-bsd/desktop-sound', 'usr/local/libexec/quantum-bsd/power', 'usr/local/libexec/quantum-bsd/power-transition', 'usr/local/share/applications/quantum-bluetooth.desktop', 'usr/local/share/quantum/animations/boot-audio.wav', 'usr/local/share/quantum/animations/boot.mp4', 'usr/local/share/quantum/animations/desktop-loading-audio.wav', 'usr/local/share/quantum/animations/desktop-loading.mp4', 'usr/local/share/quantum/animations/desktop-ready-audio.wav', 'usr/local/share/quantum/animations/frame-sequence.json', 'usr/local/share/quantum/animations/manifest.json', 'usr/local/share/quantum/animations/quantumdesktop.mp3', 'usr/local/share/quantum/animations/shutdown-audio.wav', 'usr/local/share/quantum/animations/shutdown.mp4']))
+FILES += ['usr/local/etc/xdg/quickshell/quantum/modules/controlcenter/ControlCenter.qml', 'usr/local/etc/xdg/quickshell/quantum/modules/notifications/NotifCard.qml', 'usr/local/libexec/quantum-bsd/sysinfo.py', 'usr/local/libexec/quantum-bsd/repair-session']
+sequence=pathlib.Path('/usr/local/share/quantum/animations/frame-sequence.json')
+if sequence.is_file():
+ for rel in json.loads(sequence.read_text())['files']:
+  if not re.fullmatch(r'frames/(boot|desktop-loading|shutdown)/frame-[0-9]{5}\.jpg',rel):raise RuntimeError('Invalid animation frame path')
+  FILES.append('usr/local/share/quantum/animations/'+rel)
+branding_manifest = 'usr/local/share/quantum/branding-update.json'
+
+def branding_files():
+    manifest = pathlib.Path('/') / branding_manifest
+    entries = json.loads(manifest.read_text())
+    files = [branding_manifest]
+    for relative, expected in entries.items():
+        path = pathlib.PurePosixPath(relative)
+        if path.is_absolute() or '..' in path.parts or path.parts[:2] != ('usr', 'local'):
+            raise RuntimeError('Ruta no válida en la actualización de QuantumBSD')
+        with (pathlib.Path('/') / path).open('rb') as source:
+            if hashlib.file_digest(source, 'sha256').hexdigest() != expected:
+                raise RuntimeError('Archivo dañado en la actualización de QuantumBSD: ' + relative)
+        files.append(relative)
+    return files
+
+def linux_files():
+    manifest = 'usr/local/share/quantum/native-packages/linux-packages.json'
+    packages = json.loads((pathlib.Path('/') / manifest).read_text())
+    files = [manifest, 'usr/local/libexec/quantum-bsd/install-linux-packages',
+             'usr/local/libexec/quantum-bsd/linux-guest-init',
+             'usr/local/libexec/quantum-bsd/android-guest',
+             'usr/local/etc/sudoers.d/10-quantum-wheel',
+             'usr/local/share/applications/andromeda.desktop',
+             'usr/local/share/applications/quantum-linux.desktop',
+             'usr/local/share/quantum/store/flathub-x86_64.json']
+    icon_dir = pathlib.Path('/usr/local/share/quantum/store/icons')
+    files.extend(str(path.relative_to('/')) for path in sorted(icon_dir.glob('*.png')) if path.is_file())
+    files += ['usr/local/bin/' + name for name in ('quantum-linux', 'andromeda', 'pacman', 'flatpak', 'quantum-repair-session')]
+    files += ['usr/local/lib/quantum-store/quantum_store/' + name
+              for name in ('app.py', 'backends.py', 'linux_backend.py', 'qml/HomePage.qml')]
+    for package in packages:
+        name = package['name']
+        if not re.fullmatch(r'[A-Za-z0-9_-]+', name):
+            raise RuntimeError('Nombre de paquete no válido')
+        files.append('usr/local/share/quantum/native-packages/' + name + '.pkg')
+    return files
+
+def run(args):return subprocess.run(args,check=True,text=True,capture_output=True,timeout=30).stdout
+@contextlib.contextmanager
+def mounted(partition):
+ folder=pathlib.Path(tempfile.mkdtemp(prefix='quantum-repair-'))
+ active=False
+ try:
+  run(['/sbin/mount','-t','ufs','-o','ro','/dev/'+partition,str(folder)]);active=True
+  yield folder
+ finally:
+  if active and os.path.ismount(folder):run(['/sbin/umount',str(folder)])
+  folder.rmdir()
+def remount_writable(disk, root):
+    """Retry a dirty UFS only after its unmounted journal passes fsck preen."""
+    partition = "/dev/" + disk["partition"]
+    mount = ["/sbin/mount", "-t", "ufs"]
+    try:
+        run(mount + ["-u", "-o", "rw", partition, str(root)])
+        return
+    except subprocess.CalledProcessError as error:
+        reason = (error.stderr or "").lower()
+        if "filesystem is not clean" not in reason and "run fsck" not in reason:
+            raise
+
+    run(["/sbin/umount", str(root)])
+    identity = installer.identity(disk["device"])
+    if any(identity[key] != disk[key] for key in ("device", "serial", "description", "bytes")):
+        raise RuntimeError("Cambió el disco seleccionado durante la reparación.")
+    if installer.mounted(disk["device"]):
+        raise RuntimeError("El disco está en uso. Desmontalo antes de ejecutar fsck.")
+    try:
+        subprocess.run(["/sbin/fsck_ufs", "-p", partition], check=True, text=True,
+                       capture_output=True, timeout=1200)
+    except subprocess.CalledProcessError as error:
+        reason = ((error.stdout or "") + (error.stderr or "")).strip()
+        raise RuntimeError(f"UFS necesita revisión manual en {partition}. "
+                           f"El reparador no cambió el escritorio. {reason[-2400:]}") from error
+    run(mount + ["-o", "rw", partition, str(root)])
+    validate(root)
+
+def inside(root,relative):
+ p=root/relative
+ if not p.resolve().is_relative_to(root.resolve()):raise RuntimeError('Ruta del sistema fuera de la instalación')
+ return p
+def validate(root):
+ for rel in ('etc/master.passwd','usr/local/bin/quantum-session','usr/local/share/quantum'):
+  if not inside(root,rel).exists():raise RuntimeError('No es una instalación de QuantumBSD')
+ if not inside(root,'boot/kernel/kernel').is_file():raise RuntimeError('Falta el kernel instalado')
+def inspect(root):
+ report=[]
+ paths=['var/log/sddm.log','var/log/messages']
+ homes=inside(root,'usr/home')
+ if homes.is_dir():
+  for home in list(homes.iterdir())[:32]:
+   if home.is_dir() and not home.is_symlink():
+    paths.extend(str(home.relative_to(root)/'.local/state/quantum'/name) for name in ('session.log','shell.log'))
+ for rel in paths:
+  p=inside(root,rel)
+  if p.is_file():
+   with p.open('rb') as f:
+    f.seek(max(0,p.stat().st_size-24000));report.append('\n--- '+rel+' ---\n'+f.read(24000).decode(errors='replace'))
+ return ''.join(report)
+def candidates():
+ rows=[]
+ for disk in installer.scan():
+  output=subprocess.run(['/sbin/gpart','show','-p',disk['device']],capture_output=True,text=True).stdout
+  for line in output.splitlines():
+   fields=line.split()
+   if 'freebsd-ufs' not in fields:continue
+   names=[v for v in fields if re.fullmatch(re.escape(disk['device'])+r'p[0-9]+',v)]
+   if len(names)!=1:continue
+   try:
+    with mounted(names[0]) as root:validate(root)
+   except (OSError,RuntimeError,subprocess.SubprocessError):continue
+   rows.append({**disk,'partition':names[0]})
+ return rows
+def process():
+ if os.geteuid()!=0 or not pathlib.Path('/etc/quantumbsd-live').is_file():raise RuntimeError('Abrí la reparación desde el live de QuantumBSD')
+ os.umask(0o077)
+ lock=os.open('/var/run/quantumbsd-installer.lock',os.O_CREAT|os.O_RDWR,0o600)
+ fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+ request=json.loads(sys.stdin.buffer.readline(16385))
+ if request.get('action')=='scan':return {'systems':candidates()}
+ matches=[r for r in candidates() if all(request.get(k)==r[k] for k in ('device','serial','description','bytes','partition'))]
+ if len(matches)!=1:raise RuntimeError('Cambió el disco seleccionado o está ocupado')
+ disk=matches[0]
+ with mounted(disk['partition']) as root:
+  validate(root);report=inspect(root)
+  if request.get('action')=='inspect':return {'report':report}
+  if request.get('action')!='repair' or request.get('confirmed') is not True:raise RuntimeError('Falta confirmar la reparación')
+  files = list(dict.fromkeys(FILES + branding_files() + linux_files()))
+  if any(not (pathlib.Path('/')/rel).is_file() for rel in files):raise RuntimeError('El live no contiene el parche completo')
+  if installer.mounted(disk['device']):
+   # Our private read-only mount is the only expected mounted partition.
+   sources=[x.split()[0] for x in run(['/sbin/mount','-p']).splitlines() if x.split()]
+   if sources.count('/dev/'+disk['partition'])!=1:raise RuntimeError('El disco está en uso')
+  remount_writable(disk,root)
+  backup=inside(root,'var/backups');backup.mkdir(exist_ok=True)
+  backup=inside(root,'var/backups/quantum-session-'+time.strftime('%Y%m%d-%H%M%S'));backup.mkdir(mode=0o700)
+  console = runpy.run_path('/usr/local/libexec/quantum-bsd/configure-quiet-console')
+  with tarfile.open(backup/'session-before.tar','w') as archive:
+   for rel in [*files, 'boot/loader.conf', *console['CONFIG_PATHS']]:
+    p=inside(root,rel)
+    if p.is_file():archive.add(p,arcname=rel,recursive=False)
+  (backup/'diagnostico.txt').write_text(report)
+  for rel in files:
+   src=pathlib.Path('/')/rel;dst=inside(root,rel)
+   if not src.is_file():raise RuntimeError('El live no contiene el parche completo')
+   missing=[];parent=dst.parent
+   while not parent.exists():missing.append(parent);parent=parent.parent
+   dst.parent.mkdir(parents=True,exist_ok=True)
+   # Mirror all newly created shared directories despite the private backup umask.
+   for parent in [dst.parent,*missing]:
+    origin=pathlib.Path('/')/parent.relative_to(root)
+    os.chmod(parent,origin.stat().st_mode&0o777)
+   fd,tmp=tempfile.mkstemp(prefix='.quantum-repair-',dir=dst.parent)
+   try:
+    with os.fdopen(fd,'wb') as out,src.open('rb') as inp:shutil.copyfileobj(inp,out);out.flush();os.fsync(out.fileno())
+    os.chmod(tmp,src.stat().st_mode&0o777);os.chown(tmp,0,0);os.replace(tmp,dst)
+   finally:
+    if os.path.exists(tmp):os.unlink(tmp)
+  # pkg needs /dev/null inside the offline root. Always release this mount before
+  # unmounting the installation, including when a native package fails.
+  dev=inside(root,'dev');dev.mkdir(exist_ok=True)
+  run(['/sbin/mount','-t','devfs','devfs',str(dev)])
+  try:
+   subprocess.run(['/usr/sbin/chroot',str(root),'/usr/local/libexec/quantum-bsd/install-animation-packages'],check=True,text=True,capture_output=True,timeout=120)
+   subprocess.run(['/usr/sbin/chroot',str(root),'/usr/local/libexec/quantum-bsd/install-linux-packages'],check=True,text=True,capture_output=True,timeout=240)
+  finally:run(['/sbin/umount',str(dev)])
+  loader = inside(root, 'boot/loader.conf')
+  if loader.is_file():
+   before = loader.read_text()
+   after = re.sub(r'(?m)^splash="/boot/quantum-blank\.png"$',
+                  'splash="/boot/quantum-early.png"', before)
+   if after != before:
+    with tempfile.NamedTemporaryFile(mode='w', dir=loader.parent, delete=False) as pending:
+     pending.write(after)
+    os.chmod(pending.name, loader.stat().st_mode & 0o777)
+    os.replace(pending.name, loader)
+  console['configure'](root)
+  run(['/bin/sync'])
+  return {'success':True,'backup':'/'+str(backup.relative_to(root)),'report':report}
+if __name__=='__main__':
+ try:print(json.dumps(process(),ensure_ascii=False))
+ except subprocess.CalledProcessError as e:print(json.dumps({'error':(e.stderr or str(e)).strip()},ensure_ascii=False));sys.exit(1)
+ except Exception as e:print(json.dumps({'error':str(e)},ensure_ascii=False));sys.exit(1)

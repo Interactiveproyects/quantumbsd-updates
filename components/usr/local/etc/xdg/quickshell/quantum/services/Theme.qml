@@ -58,10 +58,12 @@ Singleton {
     readonly property int textTitle: Math.round(22 * textScale)
 
     // Formas
+    readonly property bool metro: Parts.metro
+    readonly property var metroTiles: ["#0068a0", "#a12366", "#285b31", "#684397", "#a14115", "#005c62"]
     readonly property string corners: Settings.windows?.corners ?? "soft"
-    readonly property int radiusSmall: corners === "sharp" ? 6 : (corners === "round" ? 14 : 10)
-    readonly property int radius: corners === "sharp" ? 10 : (corners === "round" ? 20 : 16)
-    readonly property int radiusLarge: corners === "sharp" ? 14 : (corners === "round" ? 28 : 24)
+    readonly property int radiusSmall: metro ? 0 : corners === "sharp" ? 6 : (corners === "round" ? 14 : 10)
+    readonly property int radius: metro ? 0 : corners === "sharp" ? 10 : (corners === "round" ? 20 : 16)
+    readonly property int radiusLarge: metro ? 0 : corners === "sharp" ? 14 : (corners === "round" ? 28 : 24)
     readonly property int gap: 10
     // Tamaño de la barra de tareas (Personalizar): pequeño / mediano / grande
     readonly property real dockScale: Settings.dock?.size === "small" ? 0.86 : (Settings.dock?.size === "large" ? 1.18 : 1.0)
@@ -75,6 +77,7 @@ Singleton {
         return Qt.tint(surface, alpha(t, dark ? 0.22 : 0.16));
     }
     function glassOpacity(kind: string): real {
+        if (metro) return 1;
         return (Settings.appearance?.glass?.[kind] ?? true) ? panelOpacity : 0.97;
     }
 

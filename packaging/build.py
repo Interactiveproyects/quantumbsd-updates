@@ -12,6 +12,7 @@ import tempfile
 PKG = "/usr/local/sbin/pkg-static"
 NAME = "quantum-game-bar"
 VERSION_FILE = Path("usr/local/share/quantum/game-bar-version")
+TOOLS = {"usr/local/bin/quantum-theme", "usr/local/bin/quantum-optimize"}
 PREFIXES = ("usr/local/etc/xdg/quickshell/quantum/", "usr/local/share/backgrounds/quantum/")
 
 
@@ -59,7 +60,7 @@ def main():
             if not f.is_file():
                 continue
             relative = f.relative_to(source)
-            if str(relative) != "usr/local/bin/quantum-theme" and not str(relative).startswith(PREFIXES):
+            if str(relative) not in TOOLS and not str(relative).startswith(PREFIXES):
                 raise ValueError(f"Ruta fuera del escritorio: {relative}")
             dest = desktop / relative
             dest.parent.mkdir(parents=True, exist_ok=True)

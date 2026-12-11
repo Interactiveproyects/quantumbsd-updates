@@ -1,0 +1,138 @@
+#!/usr/local/bin/python3.12
+"""QuantumBSD installer: explicit disk selection, native bsdinstall engine.
+The UI stays unprivileged. The root worker reads JSON over stdin and emits status.
+"""
+import base64, hashlib, json, os, re, subprocess, sys, tempfile
+DISK=re.compile(r'^(ada|da|nda|nvd|mmcsd|vtbd)[0-9]+$')
+def command(argv):
+    return subprocess.run(argv,text=True,capture_output=True,timeout=30,check=True).stdout
+
+def identity(name):
+    text=command(['/sbin/geom','disk','list',name]); d={}
+    for line in text.splitlines():
+        if ':' in line:
+            k,v=line.strip().split(':',1);d[k]=v.strip()
+    return {'device':name,'serial':d.get('ident',''),'description':d.get('descr',''),
+            'bytes':int(d['Mediasize'].split()[0])}
+
+def mounted(name):
+    aliases={}
+    for line in command(['/sbin/geom','label','status']).splitlines()[1:]:
+        f=line.split()
+        if len(f)>=3: aliases['/dev/'+f[0]]='/dev/'+f[2]
+    sources=[line.split()[0] for line in command(['/sbin/mount','-p']).splitlines() if line.split()]
+    swap=subprocess.run(['/usr/sbin/swapinfo','-k'],capture_output=True,text=True).stdout
+    sources.extend(l.split()[0] for l in swap.splitlines()[1:] if l.split())
+    for source in sources:
+        source=aliases.get(source,source)
+        if re.fullmatch('/dev/'+re.escape(name)+r'(?:(?:p|s)[0-9]+[a-z]?)?',source): return True
+    return False
+
+def scan():
+    result=[]
+    for name in command(['/sbin/sysctl','-n','kern.disks']).split():
+        if not DISK.fullmatch(name) or mounted(name): continue
+        d=identity(name)
+        if d['bytes']<24_000_000_000: continue
+        d['size']=f"{d['bytes']/1e9:.1f} GB";result.append(d)
+    return result
+
+def status(phase,detail,result='running'):
+    print(json.dumps(dict(phase=phase,detail=detail,result=result),ensure_ascii=False),flush=True)
+
+def install():
+    if os.geteuid()!=0: raise PermissionError('Se necesitan permisos de administrador')
+    if not os.path.isfile('/etc/quantumbsd-live'): raise RuntimeError('Iniciá el instalador desde la ISO live de QuantumBSD')
+    os.umask(0o077)
+    config=json.loads(sys.stdin.buffer.readline(16385))
+    disk=config.get('disk','')
+    if not isinstance(disk,str) or not DISK.fullmatch(disk): raise ValueError('Disco inválido')
+    for flag in ('erase_confirmed','final_confirmed'):
+        if config.get(flag) is not True: raise ValueError('Falta confirmar el borrado')
+    ident=identity(disk)
+    if any(config.get(k)!=ident[k] for k in ('serial','description','bytes')):
+        raise RuntimeError('El disco cambió desde que lo seleccionaste')
+    if mounted(disk): raise RuntimeError('El destino tiene una partición montada o swap activa')
+    if ident['bytes']<24_000_000_000: raise ValueError('Se necesita un disco de al menos 24 GB')
+    user=config.get('username','');host=config.get('hostname','');full=config.get('fullname','')
+    if not isinstance(user,str) or not re.fullmatch('[a-z_][a-z0-9_-]{0,31}',user): raise ValueError('Usuario inválido')
+    if user in ('root','live'): raise ValueError('Elegí otro nombre de usuario')
+    if not isinstance(host,str) or not re.fullmatch('[A-Za-z0-9][A-Za-z0-9.-]{0,62}',host): raise ValueError('Nombre de equipo inválido')
+    if not isinstance(full,str) or not 1<=len(full)<=100 or any(c in full for c in '\r\n:\0'): raise ValueError('Nombre completo inválido')
+    if config.get('keymap') not in ('latam.kbd','es.kbd','us.kbd'): raise ValueError('Teclado inválido')
+    for field in ('user_password','root_password'):
+        value=config.get(field)
+        if not isinstance(value,str) or not 8<=len(value)<=1024 or any(c in value for c in '\n\r\0'): raise ValueError('Contraseña inválida')
+    for name in ('base.txz','kernel.txz','quantum.txz','quantum-platform.txz','MANIFEST'):
+        if not os.path.isfile('/usr/freebsd-dist/'+name): raise RuntimeError('El medio no contiene '+name)
+    if os.path.ismount('/mnt'): raise RuntimeError('El punto de instalación /mnt ya está ocupado. Reiniciá la sesión live antes de reintentar')
+    lock=os.open('/var/run/quantumbsd-installer.lock',os.O_CREAT|os.O_RDWR,0o600)
+    import fcntl
+    fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    status('Verificando el medio','Comprobando los archivos de instalación antes de modificar el disco.')
+    manifest={}
+    with open('/usr/freebsd-dist/MANIFEST') as source:
+        for line in source:
+            fields=line.rstrip('\n').split('\t')
+            if len(fields)>=2: manifest[fields[0]]=fields[1]
+    for name in ('base.txz','kernel.txz','quantum.txz','quantum-platform.txz'):
+        expected=manifest.get(name,'')
+        if not re.fullmatch('[a-fA-F0-9]{64}',expected): raise RuntimeError('Falta una suma válida para '+name)
+        digest=hashlib.sha256()
+        with open('/usr/freebsd-dist/'+name,'rb') as source:
+            while block:=source.read(1024*1024): digest.update(block)
+        if digest.hexdigest().lower()!=expected.lower():
+            raise RuntimeError('El medio está dañado: no coincide la suma de '+name+'. No se modificó el disco.')
+
+    # Validate shared bytes against the live medium before modifying the disk.
+    for name in ('quantum.txz', 'quantum-platform.txz'):
+        subprocess.run(['/usr/local/libexec/quantum-bsd/shared-distribution', 'check',
+                        '/usr/freebsd-dist/' + name], check=True)
+
+    # Only a root-owned private script contains the encoded account data.
+    # No password is passed through argv, environment or the installation log.
+    data=base64.b64encode(json.dumps(config).encode()).decode()
+    fd,path=tempfile.mkstemp(prefix='quantumbsd-install-',dir='/tmp',text=True)
+    logfd,logpath=tempfile.mkstemp(prefix='quantumbsd-install-',suffix='.log',dir='/var/log')
+    private=tempfile.mkdtemp(prefix='quantumbsd-install-private-',dir='/tmp')
+    install_env={**os.environ,'TERM':'xterm','TMPDIR':private,'BSDINSTALL_TMPETC':private+'/etc','BSDINSTALL_DISTDIR':'/usr/freebsd-dist'}
+    started=False
+    try:
+        with os.fdopen(fd,'w') as script:
+            script.write(f'PARTITIONS="{disk} gpt {{ 4G freebsd-swap, auto freebsd-ufs / }}"\n')
+            script.write('DISTRIBUTIONS="base.txz kernel.txz quantum.txz quantum-platform.txz"\n')
+            script.write('''tar() {
+    case "$1:${2##*/}" in
+        -xf:quantum.txz|-xf:quantum-platform.txz)
+            /usr/local/libexec/quantum-bsd/shared-distribution extract "$2" --target "$BSDINSTALL_CHROOT" ;;
+        *) /usr/bin/tar "$@" ;;
+    esac
+}
+#!/bin/sh
+set -eu
+''')
+            script.write("printf '%s' '"+data+"' | /usr/bin/base64 -d | /usr/local/libexec/quantum-bsd/install-finalize\n")
+        install_env['EFI_LABEL_NAME'] = 'QuantumBSD'
+        # Validate identity and mounted state again immediately before partitioning.
+        if identity(disk)!=ident or mounted(disk): raise RuntimeError('El destino ya no es seguro para instalar')
+        status('Instalando QuantumBSD',f'Copiando FreeBSD y el escritorio original a {disk}. No apagues el equipo.')
+        started=True
+        with os.fdopen(logfd,'w') as log:
+            p=subprocess.run(['/usr/sbin/bsdinstall','-D',logpath,'script',path],stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,
+                env=install_env)
+        if p.returncode: raise RuntimeError(f'La instalación falló (código {p.returncode}). Registro: {logpath}')
+        status('Instalación terminada','Retirá el USB y reiniciá. Registro: '+logpath,'success')
+    finally:
+        if started and os.path.ismount('/mnt'):
+            subprocess.run(['/usr/sbin/bsdinstall','umount'],env=install_env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        os.unlink(path)
+        import shutil
+        shutil.rmtree(private,ignore_errors=True)
+
+if __name__=='__main__':
+    try:
+        if sys.argv[1:]==['scan']: print(json.dumps(scan()))
+        elif sys.argv[1:]==['install']: install()
+        else: raise ValueError('Uso: installer scan | install')
+    except Exception as e:
+        status('Instalación detenida',str(e),'failed');sys.exit(1)

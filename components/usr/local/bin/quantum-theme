@@ -11,7 +11,7 @@ Uso:
   quantum-theme set CLAVE VALOR    cambia un ajuste (p. ej. appearance.mode light) y aplica
   quantum-theme wallpaper RUTA     cambia el fondo y aplica
   quantum-theme get CLAVE          muestra un ajuste
-  quantum-theme gamemode on|off    modo juego (sin animaciones ni desenfoque)
+  quantum-theme gamemode on|off|status    modo juego (sin animaciones ni desenfoque)
   quantum-theme save-outputs       guarda la resolución, posición y escala actuales de cada monitor
   quantum-theme save-outputs NOMBRE=1920x1080@60   ídem, con una resolución a medida para ese monitor
                                    (para pantallas que no informan sus resoluciones, p. ej. por cable VGA)
@@ -513,6 +513,19 @@ def save_outputs(custom=None):
     return 0
 
 
+def game_mode_flag():
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    display = os.environ.get("WAYLAND_DISPLAY")
+    if not runtime or not display:
+        return None
+    try:
+        socket = (Path(runtime) / display).stat()
+    except OSError:
+        return None
+    # A fresh compositor creates a new socket even if its display name is reused.
+    return Path(runtime) / f"quantum-gamemode-{socket.st_ino}-{socket.st_ctime_ns}"
+
+
 def write_wayfire(c, s):
     layout, variant = s["keyboard"].get("layout"), s["keyboard"].get("variant")
     if not layout:
@@ -530,11 +543,13 @@ def write_wayfire(c, s):
         plugins = [p for p in plugins if p != "blur"]
     # filtro de saturación (Personalizar → Pantalla): solo si hace falta y sin Modo juego
     saturation = max(0.0, min(2.0, float(s["display"].get("saturation", 1) or 0)))
-    use_color = (abs(saturation - 1) > 0.001 and not (STATE / "gamemode").exists()
+    flag = game_mode_flag()
+    game_mode = flag is not None and flag.exists()
+    use_color = (abs(saturation - 1) > 0.001 and not game_mode
                  and has_wayfire_plugin("quantum-color"))
     if use_color:
         plugins.append("quantum-color")
-    if (STATE / "gamemode").exists():
+    if game_mode:
         plugins = [p for p in plugins if p not in GAME_MODE_OFF]
     elif in_vm():
         # en máquinas virtuales no hay GPU real: el desenfoque cuesta mucho
@@ -571,8 +586,10 @@ def write_wayfire(c, s):
     extra += f"[idle]\ndpms_timeout = {off * 60 if off > 0 else -1}\n"
     extra += "[command]\nbinding_screenshot_f6 = KEY_F6\ncommand_screenshot_f6 = quantum-screenshot screen\n"
     extra += ("[command]\n"
-              "binding_quantum_gamebar = <super> <alt> KEY_B\n"
-              "command_quantum_gamebar = qs -c quantum ipc call shell gameBar\n"
+              "binding_gamemode = <super> KEY_G\n"
+              "command_gamemode = qs -c quantum ipc call shell gameBar\n"
+              "binding_quantum_gamebar_alt = <super> <alt> KEY_B\n"
+              "command_quantum_gamebar_alt = qs -c quantum ipc call shell gameBar\n"
               "binding_quantum_gamecapture = <super> <alt> KEY_S\n"
               "command_quantum_gamecapture = qs -c quantum ipc call shell gameCapture\n"
               "binding_quantum_gamerecord = <super> <alt> KEY_R\n"
@@ -826,14 +843,20 @@ def main(argv):
         set_key(s, argv[2], parse_value(argv[3]))
         save_settings(s)
         apply(s)
-    elif cmd == "gamemode" and len(argv) == 3:
-        STATE.mkdir(parents=True, exist_ok=True)
-        flag = STATE / "gamemode"
+    elif cmd == "gamemode" and len(argv) == 3 and argv[2] in ("on", "off", "status"):
+        flag = game_mode_flag()
+        if argv[2] == "status":
+            print("on" if flag is not None and flag.exists() else "off")
+            return 0
+        if flag is None:
+            print("quantum-theme: sesión Wayland no disponible", file=sys.stderr)
+            return 1
         if argv[2] == "on":
-            flag.touch()
+            flag.touch(mode=0o600)
         else:
             flag.unlink(missing_ok=True)
         apply(s)
+        print(argv[2])
     elif cmd == "save-outputs":
         custom = {}
         for arg in argv[2:]:                       # NOMBRE=ANCHOxALTO@HZ

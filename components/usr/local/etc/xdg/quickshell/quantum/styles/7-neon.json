@@ -1,0 +1,14 @@
+{
+  "name": "Metro",
+  "description": "Mosaicos cuadrados, colores sólidos y un menú de aplicaciones en grilla",
+  "settings": {
+    "appearance": {
+      "mode": "dark", "accent": "#1580c4", "dynamicColors": false,
+      "panelOpacity": 1, "blur": false, "glassTint": "",
+      "glass": { "bar": false, "dock": false, "panels": false }
+    },
+    "layout": { "style": "split", "launcher": "metro", "topBar": { "floating": false, "opacity": 1 } },
+    "dock": { "shape": "attached", "align": "left", "floating": false, "opacity": 1 },
+    "windows": { "corners": "sharp" }
+  }
+}

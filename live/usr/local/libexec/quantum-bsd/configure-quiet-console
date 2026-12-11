@@ -1,0 +1,66 @@
+#!/usr/local/bin/python3.12
+"""Keep routine console output in logs on the live and installed systems."""
+import os
+from pathlib import Path
+import re
+import stat
+import sys
+import tempfile
+
+CONFIG_PATHS = (
+    "etc/syslog.conf",
+    "etc/rc.shutdown",
+    "etc/rc.shutdown.quantum-base",
+    "etc/newsyslog.conf.d/quantum-console.conf",
+)
+WRAPPER = '#!/bin/sh\nexec /usr/local/libexec/quantum-bsd/quiet-shutdown "$@"\n'
+CONSOLE = re.compile(r"(?m)^(?![ \t]*#)([^\n]*[ \t])-?/dev/console(?=[ \t]*(?:#|$))")
+
+
+def replace(path, content, mode):
+    if path.is_symlink():
+        raise RuntimeError(f"Ruta de configuración inesperada: {path}")
+    if path.is_file() and path.read_bytes() == content:
+        return
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        pending = Path(stream.name)
+        try:
+            stream.write(content)
+            stream.flush()
+            os.fchmod(stream.fileno(), mode)
+            os.fsync(stream.fileno())
+            os.replace(pending, path)
+        finally:
+            pending.unlink(missing_ok=True)
+
+
+def configure(root):
+    root = root.resolve()
+    for name in CONFIG_PATHS:
+        path = root / name
+        if path.is_symlink() or not path.parent.resolve().is_relative_to(root):
+            raise RuntimeError(f"Ruta de configuración inesperada: {path}")
+    syslog, shutdown, original, rotation = (root / name for name in CONFIG_PATHS)
+    if not syslog.is_file() or not shutdown.is_file():
+        raise RuntimeError("Falta la configuración base de QuantumBSD.")
+    if not original.exists():
+        if "/usr/local/libexec/quantum-bsd/quiet-shutdown" in shutdown.read_text():
+            raise RuntimeError("Falta el script original de cierre.")
+        replace(original, shutdown.read_bytes(), stat.S_IMODE(shutdown.stat().st_mode))
+    for name in ("quantum-console.log", "quantum-shutdown.log"):
+        log = root / "var/log" / name
+        if not log.parent.resolve().is_relative_to(root):
+            raise RuntimeError(f"Ruta de registro inesperada: {log}")
+        fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o640)
+        os.close(fd)
+    replace(shutdown, WRAPPER.encode(), stat.S_IMODE(shutdown.stat().st_mode))
+    before = syslog.read_text()
+    after = CONSOLE.sub(r"\1/var/log/quantum-console.log", before)
+    replace(syslog, after.encode(), stat.S_IMODE(syslog.stat().st_mode))
+    rotation.parent.mkdir(mode=0o755, exist_ok=True)
+    replace(rotation, b"/var/log/quantum-console.log 640 5 256 * J\n"
+                      b"/var/log/quantum-shutdown.log 640 5 256 * JN\n", 0o644)
+
+
+if __name__ == "__main__":
+    configure(Path(sys.argv[1]) if len(sys.argv) > 1 else Path("/"))

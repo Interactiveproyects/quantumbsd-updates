@@ -24,6 +24,7 @@ Singleton {
     property bool editMode: false
     function editDesktop(): void { closeAll(); editMode = true; }
     property bool gameMode: false
+    readonly property bool gameModePending: gameModeProcess.running
     property bool gameBarOpen: false
 
     function toggleGameBar(): void {
@@ -141,9 +142,24 @@ Singleton {
     }
 
     // Modo juego: quita animaciones y desenfoque de Wayfire para ganar FPS.
-    function setGameMode(on: bool): void {
-        gameMode = on;
-        Quickshell.execDetached(["quantum-theme", "gamemode", on ? "on" : "off"]);
+    function requestGameMode(on: bool): void {
+        if (!gameBarOpen || locked || gameModeProcess.running)
+            return;
+        gameModeProcess.command = ["quantum-theme", "gamemode", on ? "on" : "off"];
+        gameModeProcess.running = true;
+    }
+
+    Process {
+        id: gameModeProcess
+        command: ["quantum-theme", "gamemode", "status"]
+        running: true
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const result = text.trim();
+                if (result === "on" || result === "off")
+                    root.gameMode = result === "on";
+            }
+        }
     }
 
     IpcHandler {
@@ -164,11 +180,8 @@ Singleton {
         function snapLayouts(): void { root.snapRequested(); }
         function sound(name: string): void { Sounds.play(name); }
         function lock(): void { root.lock(); }
-        function gameMode(): void {
-            root.setGameMode(!root.gameMode);
-            if (!root.gameBarOpen)
-                root.toggleGameBar();
-        }
+        // Los atajos de instalaciones anteriores llamaban a gameMode.
+        function gameMode(): void { root.toggleGameBar(); }
         function gameBar(): void { root.toggleGameBar(); }
         function gameCapture(): void { GameTools.action("screenshot"); }
         function gameRecord(): void { GameTools.action("record"); }

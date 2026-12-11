@@ -16,13 +16,13 @@ Variants {
 
         required property ShellScreen modelData
 
-        readonly property bool floating: Settings.layout.topBar.floating
+        readonly property bool floating: !Theme.metro && Settings.layout.topBar.floating
         // Ocultar automáticamente: se asoma al llevar el mouse al borde de arriba (las ventanas usan toda la altura)
         readonly property bool autohide: Settings.layout.topBar.autohide ?? false
         property bool hovering: false
         readonly property bool revealed: !autohide || hovering || Shell.controlCenterOpen || Shell.dashboardOpen
         // transparencia elegida (0 = invisible) o la del vidrio
-        readonly property real bgOpacity: (Settings.layout.topBar.opacity ?? -1) >= 0 ? Settings.layout.topBar.opacity : Theme.glassOpacity("bar")
+        readonly property real bgOpacity: Theme.metro ? 1 : (Settings.layout.topBar.opacity ?? -1) >= 0 ? Settings.layout.topBar.opacity : Theme.glassOpacity("bar")
 
         screen: modelData
         visible: Settings.layout.style !== "single" && Settings.dock.position !== "top"

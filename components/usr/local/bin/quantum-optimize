@@ -1,0 +1,89 @@
+#!/usr/bin/env python3.12
+"""Report FreeBSD memory and stop explicitly selected idle optional indexers."""
+
+import json
+import os
+import signal
+import subprocess
+import sys
+
+OPTIONAL = {
+    "/usr/local/libexec/tracker-extract-3",
+    "/usr/local/libexec/localsearch-extractor",
+    "/usr/local/bin/baloo_file_extractor",
+}
+COMMANDS = {path.rsplit("/", 1)[1][:19] for path in OPTIONAL}
+PS_FORMAT = ("-o", "pid=", "-o", "uid=", "-o", "ruid=", "-o", "state=",
+             "-o", "rss=", "-o", "ucomm=", "-o", "lstart=")
+
+
+def output(*command):
+    return subprocess.check_output(command, text=True, timeout=4, env={**os.environ, "LC_ALL": "C"})
+
+
+def memory():
+    total, pages, page_size = map(int, output(
+        "/sbin/sysctl", "-n", "hw.physmem", "vm.stats.vm.v_free_count", "hw.pagesize"
+    ).split())
+    return {"total": total, "free": pages * page_size}
+
+
+def executable(pid):
+    try:
+        rows = output("/usr/bin/procstat", "-b", str(pid)).splitlines()[1:]
+        fields = rows[0].split(maxsplit=3) if len(rows) == 1 else []
+        return fields[3] if len(fields) == 4 and int(fields[0]) == pid else ""
+    except subprocess.CalledProcessError:
+        return ""
+
+
+def candidates(pid=None):
+    uid = os.getuid()
+    if uid == 0 or uid != os.geteuid():
+        return []
+    selector = ("-axw",) if pid is None else ("-ww", "-p", str(pid))
+    try:
+        rows = output("/bin/ps", *selector, *PS_FORMAT).splitlines()
+    except subprocess.CalledProcessError:
+        return []
+
+    found = []
+    for row in rows:
+        fields = row.split(maxsplit=6)
+        if len(fields) != 7:
+            continue
+        number, owner, real_owner, state, rss, command, started = fields
+        if int(number) <= 1 or int(owner) != uid or int(real_owner) != uid:
+            continue
+        if not state.startswith("I") or int(rss) <= 0 or command[:19] not in COMMANDS:
+            continue
+        path = executable(int(number))
+        if path in OPTIONAL:
+            found.append({"pid": int(number), "started": started, "name": path.rsplit("/", 1)[1],
+                          "bytes": int(rss) * 1024})
+    return sorted(found, key=lambda entry: -entry["bytes"])
+
+
+def main(args):
+    if not sys.platform.startswith("freebsd"):
+        return 2
+    if args == ["scan"]:
+        print(json.dumps({**memory(), "candidates": candidates()}))
+        return 0
+    if len(args) == 3 and args[0] == "stop" and args[1].isascii() and args[1].isdecimal():
+        pid = int(args[1])
+        if not 1 < pid <= 2**31 - 1:
+            return 2
+        current = candidates(pid)
+        if current and current[0]["started"] == args[2]:
+            os.kill(pid, signal.SIGTERM)
+            return 0
+    return 1
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f"quantum-optimize: {error}", file=sys.stderr)
+        sys.exit(1)

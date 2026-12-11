@@ -1,0 +1,52 @@
+#!/usr/local/bin/python3.12
+import json,subprocess,sys
+from PyQt6.QtCore import QThread,pyqtSignal
+from PyQt6.QtWidgets import QApplication,QWidget,QVBoxLayout,QLabel,QComboBox,QPushButton,QPlainTextEdit,QMessageBox
+class Worker(QThread):
+ done=pyqtSignal(dict)
+ def __init__(self,request):super().__init__();self.request=request
+ def run(self):
+  try:
+   p=subprocess.run(['pkexec','/usr/local/libexec/quantum-bsd/repair-session'],input=json.dumps(self.request)+'\n',text=True,capture_output=True,timeout=1800 if self.request.get('action') == 'repair' else 180)
+   try:r=json.loads(p.stdout)
+   except ValueError:r={'error':p.stderr.strip() or 'No se pudo completar la operación'}
+  except Exception as e:r={'error':str(e)}
+  self.done.emit(r)
+class Window(QWidget):
+ def __init__(self):
+  super().__init__();self.setWindowTitle('Reparar el inicio de QuantumBSD');self.resize(820,540);self.rows=[];self.worker=None
+  layout=QVBoxLayout(self);label=QLabel('Reparar el inicio de sesión de QuantumBSD\nSeleccioná la instalación del disco. Se guardará una copia de los archivos anteriores.\nLa reparación conserva tus cuentas, contraseñas y documentos.');label.setWordWrap(True);layout.addWidget(label)
+  self.disks=QComboBox();layout.addWidget(self.disks)
+  self.inspect=QPushButton('Ver diagnóstico');self.inspect.clicked.connect(lambda:self.perform('inspect'));layout.addWidget(self.inspect)
+  self.repair=QPushButton('Reparar la instalación seleccionada');self.repair.clicked.connect(self.confirm);layout.addWidget(self.repair)
+  self.rescan=QPushButton('Buscar instalaciones');self.rescan.clicked.connect(lambda:self.start({'action':'scan'}));layout.addWidget(self.rescan)
+  self.status=QLabel('Buscando instalaciones…');layout.addWidget(self.status)
+  self.report=QPlainTextEdit();self.report.setReadOnly(True);layout.addWidget(self.report)
+  self.start({'action':'scan'})
+ def start(self,request):
+  for b in (self.inspect,self.repair,self.rescan,self.disks):b.setEnabled(False)
+  self.status.setText('Procesando…');self.action=request['action'];self.worker=Worker(request);self.worker.done.connect(self.finished);self.worker.start()
+ def perform(self,action):
+  index=self.disks.currentIndex()
+  if index<0:return
+  self.start({**self.rows[index],'action':action,'confirmed':action=='repair'})
+ def confirm(self):
+  if self.disks.currentIndex()<0:return
+  reply=QMessageBox.question(self,'Confirmar reparación','¿Reparar el inicio en '+self.disks.currentText()+'?\nSe actualizarán los archivos de inicio, las aplicaciones y sus paquetes. Se guardará una copia de los archivos anteriores. Tus documentos y cuentas se conservan.',QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)
+  if reply==QMessageBox.StandardButton.Yes:self.perform('repair')
+ def finished(self,r):
+  self.rescan.setEnabled(True)
+  if 'systems' in r:
+   self.rows=r['systems'];self.disks.clear()
+   for row in self.rows:self.disks.addItem(f"{row['partition']} — {row['description']} — {row['size']}")
+   self.status.setText('Seleccioná tu instalación.' if self.rows else 'No se encontró una instalación de QuantumBSD accesible. Ningún disco fue modificado.')
+  elif 'error' in r:self.status.setText('No se completó la operación.');self.report.setPlainText(r['error'])
+  else:
+   self.report.setPlainText(r.get('report',''))
+   if r.get('success'):self.status.setText('Reparación terminada. Copia anterior: '+r['backup']);QMessageBox.information(self,'QuantumBSD','Reparación aplicada. Apagá el live, retirà el USB y arrancá el disco instalado. Si continúa el problema, el diagnóstico quedó guardado en '+r['backup'])
+   else:self.status.setText('Diagnóstico de la instalación seleccionada.')
+  for b in (self.inspect,self.repair,self.disks):b.setEnabled(bool(self.rows))
+ def closeEvent(self,event):
+  if self.worker and self.worker.isRunning():event.ignore()
+  else:event.accept()
+a=QApplication(sys.argv);w=Window();w.show();sys.exit(a.exec())

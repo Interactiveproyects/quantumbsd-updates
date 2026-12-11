@@ -27,12 +27,12 @@ Variants {
         readonly property bool single: !Serp.on && !Nimbus.on && (Settings.layout.style === "single" || top)
         // Forma (Personalizar → Barra de tareas): flotante, pegada o dock; «auto» = la del estilo
         // en Nimbus «auto» es el dock flotante centrado; en todos se respeta la forma elegida
-        readonly property string shape: (Settings.dock.shape && Settings.dock.shape !== "auto") ? Settings.dock.shape : (Nimbus.on ? "dock" : "auto")
+        readonly property string shape: Theme.metro ? "attached" : (Settings.dock.shape && Settings.dock.shape !== "auto") ? Settings.dock.shape : (Nimbus.on ? "dock" : "auto")
         readonly property bool floating: shape === "auto" ? (Serp.on || Settings.dock.floating)
                                                           : shape !== "attached"
         readonly property bool full: shape === "auto" ? (single || !floating) : shape !== "dock"   // ocupa todo el ancho
         // Fondo: transparencia elegida (0 = solo los íconos) o la del vidrio
-        readonly property real bgOpacity: (Settings.dock.opacity ?? -1) >= 0 ? Settings.dock.opacity
+        readonly property real bgOpacity: Theme.metro ? 1 : (Settings.dock.opacity ?? -1) >= 0 ? Settings.dock.opacity
                                                                             : Math.min(0.97, Theme.glassOpacity("dock") + 0.04)
         readonly property bool clear: bgOpacity < 0.05
 
@@ -68,7 +68,7 @@ Variants {
         property var taskbar: null
         readonly property int barH: Math.round(56 * Theme.dockScale)
         readonly property int gap: floating ? 10 : 0
-        readonly property bool alignLeft: Settings.dock.align === "left"
+        readonly property bool alignLeft: Theme.metro || Settings.dock.align === "left"
         // Ocultar automáticamente: se asoma al llevar el mouse al borde de abajo
         // Nimbus: se esconde mientras trabajas en una ventana y vuelve en el escritorio vacío o al acercar el mouse
         readonly property bool autohide: Settings.dock.autohide || (Nimbus.on && (Settings.dock.smartHide ?? true) && !!Wm.active && !Wm.active.minimized)

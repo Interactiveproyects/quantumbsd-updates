@@ -16,6 +16,7 @@ PanelWindow {
     property real progress: 0
     visible: open || progress > 0.001
     onOpenChanged: {
+        if (!open) optimizerPage = false;
         anim.to = open ? 1 : 0;
         anim.duration = open ? 380 : 180;
         anim.easing.type = open ? Easing.OutBack : Easing.InCubic;
@@ -42,7 +43,9 @@ PanelWindow {
     // El centro de control tiene dos páginas: los ajustes rápidos y la lista
     // de redes Wi-Fi (Shell.wifiPage).
     readonly property bool wifiPage: Shell.wifiPage
-    readonly property real contentHeight: wifiPage ? wifiPageLayout.implicitHeight : layout.implicitHeight
+    property bool optimizerPage: false
+    readonly property real contentHeight: optimizerPage ? (optimizerLoader.item?.implicitHeight ?? 0)
+        : wifiPage ? wifiPageLayout.implicitHeight : layout.implicitHeight
 
     Card {
         id: panel
@@ -56,7 +59,9 @@ PanelWindow {
 
         MouseArea { anchors.fill: parent }  // los clics dentro no cierran el panel
         Keys.onEscapePressed: {
-            if (win.wifiPage)
+            if (win.optimizerPage)
+                win.optimizerPage = false;
+            else if (win.wifiPage)
                 Shell.wifiPage = false;
             else
                 Shell.controlCenterOpen = false;
@@ -80,10 +85,18 @@ PanelWindow {
                 NumberAnimation { duration: Math.round(160 * Theme.animMult); easing.type: Easing.OutCubic }
             }
 
+            Loader {
+                id: optimizerLoader
+                active: win.optimizerPage
+                width: flick.width
+                sourceComponent: Optimizer { onBack: win.optimizerPage = false }
+            }
+            onContentHeightChanged: if (win.optimizerPage) contentY = 0
+
             ColumnLayout {
                 id: layout
                 width: flick.width
-                visible: !win.wifiPage
+                visible: !win.wifiPage && !win.optimizerPage
                 spacing: 14
 
                 // El nombre puede ser más ancho que el espacio disponible al lado de los accesos.
@@ -101,11 +114,11 @@ PanelWindow {
                         Rectangle {
                             implicitWidth: 42
                             implicitHeight: 42
-                            radius: 21
+                            radius: Theme.metro ? 0 : 21
                             gradient: Gradient {
                                 orientation: Gradient.Horizontal
-                                GradientStop { position: 0; color: Theme.brandCyan }
-                                GradientStop { position: 1; color: Theme.brandViolet }
+                                GradientStop { position: 0; color: Theme.metro ? Theme.metroTiles[0] : Theme.brandCyan }
+                                GradientStop { position: 1; color: Theme.metro ? Theme.metroTiles[0] : Theme.brandViolet }
                             }
                             Txt {
                                 anchors.centerIn: parent
@@ -229,11 +242,18 @@ PanelWindow {
                         Layout.fillWidth: true
                         icon: "sports_esports"
                         title: I18n.t("Modo juego")
-                        subtitle: Shell.gameMode ? I18n.t("Máximo rendimiento") : I18n.t("Desactivado")
+                        subtitle: Shell.gameMode ? I18n.t("Activado · abrir barra") : I18n.t("Abrir barra de juego")
                         on: Shell.gameMode
-                        onToggled: Shell.setGameMode(!Shell.gameMode)
+                        onToggled: Shell.toggleGameBar()
                         moreVisible: true
                         onMore: Shell.toggleGameBar()
+                    }
+                    ToggleTile {
+                        Layout.fillWidth: true
+                        icon: "memory"
+                        title: I18n.t("Optimización")
+                        subtitle: I18n.t("RAM y procesos")
+                        onToggled: win.optimizerPage = true
                     }
                     ToggleTile {
                         Layout.fillWidth: true

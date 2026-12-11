@@ -300,6 +300,12 @@ PanelWindow {
                             onClicked: bar.showAudio = !bar.showAudio
                         }
                         Chip {
+                            label: I18n.t("Modo juego"); glyph: "bolt"
+                            checked: Shell.gameMode
+                            enabled: !Shell.gameModePending
+                            onClicked: Shell.requestGameMode(!Shell.gameMode)
+                        }
+                        Chip {
                             label: I18n.t("No molestar"); glyph: "dark_mode"
                             checked: Settings.notifications.dnd
                             onClicked: Settings.set("notifications", "dnd", !Settings.notifications.dnd)
@@ -644,7 +650,7 @@ PanelWindow {
                 spacing: 10
                 KeyCap { text: "Esc" }
                 Text { text: I18n.t("o"); color: bar.fg2; font.family: "DejaVu Sans Mono"; font.pixelSize: 17; anchors.verticalCenter: parent.verticalCenter }
-                KeyCap { text: "Super Alt B" }
+                KeyCap { text: "Super G" }
                 Text { text: I18n.t("para cerrar"); color: bar.fg2; font.family: "DejaVu Sans Mono"; font.pixelSize: 17; anchors.verticalCenter: parent.verticalCenter }
             }
         }
