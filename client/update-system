@@ -75,7 +75,11 @@ def inventory():
 
 
 def protected(path):
-    return ("/" + path.lstrip("./")).startswith(PROTECTED)
+    absolute = "/" + path.lstrip("./")
+    # The network helper is a desktop package member, independent of boot/shutdown.
+    if absolute == "/usr/local/libexec/quantum-bsd/network":
+        return False
+    return absolute.startswith(PROTECTED)
 
 
 def verify_payload(archives):

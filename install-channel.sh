@@ -19,8 +19,11 @@ case "$("$updater" status)" in
     ready|applying|downloading) echo "Terminá la actualización pendiente primero." >&2; exit 1 ;;
 esac
 if [ -f "$conf" ] && ! cmp -s "$conf" "$src/client/QuantumDesktop.conf"; then
-    echo "El canal instalado tiene una configuración distinta." >&2
-    exit 1
+    # Recognize the earlier repository URL while preserving all other settings.
+    if ! sed 's|raw.githubusercontent.com/interactivewindows-sketch/quantumbsd-updates|raw.githubusercontent.com/Interactiveproyects/quantumbsd-updates|' "$conf" | cmp -s - "$src/client/QuantumDesktop.conf"; then
+        echo "El canal instalado tiene una configuración distinta." >&2
+        exit 1
+    fi
 fi
 if [ -f "$key" ] && ! cmp -s "$key" "$src/keys/repository.pub"; then
     echo "La clave instalada no coincide con la del canal." >&2
